@@ -34,7 +34,7 @@
 1. 克隆仓库并进入目录：
 
    ```bash
-   git clone <仓库地址>
+   git clone https://github.com/Jmjbi/tieba-sign.git
    cd tieba-sign
    ```
 
