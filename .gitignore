@@ -1,0 +1,28 @@
+# ===== 凭据与本机数据（禁止入库）=====
+config.json
+accounts/
+avatars/
+avatar_cache.json
+
+# ===== 运行期缓存与日志 =====
+logs/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ===== 构建产物 =====
+build/
+dist/
+.pylibs/
+*.spec.bak
+
+# ===== 虚拟环境 =====
+.venv/
+venv/
+env/
+
+# ===== 编辑器 / 系统 =====
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>百度贴吧自动签到 · PySide6 桌面工具</title>
+<meta name="description" content="基于 Python + PySide6（Qt6）的原生桌面签到工具：多账户管理、双接口批量签到、本地缓存与列表排序。">
+<style>
+  :root {
+    --bg: #1e2128;
+    --bg-soft: #262a33;
+    --bg-card: #2c303a;
+    --line: #3a3f4a;
+    --text: #e6e9ef;
+    --muted: #9aa1ad;
+    --blue: #7db7f0;
+    --orange: #f5a623;
+    --green: #5ec48a;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC",
+      "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+
+  /* 顶部导航（sticky，不用 fixed） */
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(30, 33, 40, 0.92);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+  }
+  .nav-inner {
+    display: flex; align-items: center; gap: 24px;
+    height: 56px;
+  }
+  .brand { font-weight: 700; font-size: 16px; color: var(--text); }
+  .brand:hover { text-decoration: none; }
+  .nav-links { display: flex; gap: 18px; margin-left: auto; }
+  .nav-links a { color: var(--muted); font-size: 14px; }
+  .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+  /* Hero */
+  header.hero { padding: 72px 0 48px; text-align: center; }
+  .hero h1 { font-size: 34px; letter-spacing: 0.5px; margin-bottom: 16px; }
+  .hero p.sub { color: var(--muted); font-size: 17px; max-width: 640px; margin: 0 auto 24px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-bottom: 28px; }
+  .badge {
+    display: inline-flex; align-items: center; padding: 4px 12px;
+    border: 1px solid var(--line); border-radius: 999px;
+    font-size: 13px; color: var(--muted); background: var(--bg-soft);
+  }
+  .badge b { color: var(--text); font-weight: 600; }
+  .hero-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; padding: 10px 22px;
+    border-radius: 8px; font-size: 15px; font-weight: 600;
+  }
+  .btn-primary { background: var(--blue); color: #0f2740; }
+  .btn-primary:hover { text-decoration: none; filter: brightness(1.08); }
+  .btn-ghost { border: 1px solid var(--line); color: var(--text); }
+  .btn-ghost:hover { text-decoration: none; border-color: var(--muted); }
+
+  section { padding: 40px 0; }
+  h2 { font-size: 23px; margin-bottom: 20px; }
+  h2 span.num { color: var(--orange); margin-right: 8px; }
+
+  /* 功能网格 */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--bg-card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 20px;
+  }
+  .card h3 { font-size: 16px; margin-bottom: 8px; }
+  .card h3 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--blue); margin-right: 8px; }
+  .card p { color: var(--muted); font-size: 14px; }
+
+  /* 截图 */
+  .shot {
+    background: var(--bg-card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 16px;
+  }
+  .shot img { width: 100%; border-radius: 8px; display: block; }
+  .shot figcaption { color: var(--muted); font-size: 13px; margin-top: 10px; text-align: center; }
+
+  /* 代码块 */
+  pre {
+    background: #16181d; border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px; overflow-x: auto; font-size: 14px; margin: 12px 0;
+  }
+  code { font-family: "Cascadia Code", Consolas, monospace; }
+  pre code { color: #d6e2f0; }
+  p code, li code {
+    background: var(--bg-soft); border: 1px solid var(--line);
+    border-radius: 4px; padding: 1px 6px; font-size: 13px;
+  }
+
+  ul.checks { list-style: none; display: grid; gap: 10px; }
+  ul.checks li { padding-left: 26px; position: relative; color: var(--muted); }
+  ul.checks li::before { content: "✓"; position: absolute; left: 0; color: var(--green); font-weight: 700; }
+  ul.checks li b { color: var(--text); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  td { color: var(--text); }
+
+  .notice {
+    background: #2a2416; border: 1px solid #5a4a1e; border-radius: var(--radius);
+    padding: 16px 18px; color: #e8d9a8; font-size: 14px;
+  }
+  footer { border-top: 1px solid var(--line); padding: 28px 0; text-align: center; color: var(--muted); font-size: 13px; }
+
+  @media (max-width: 640px) {
+    .nav-links { display: none; }
+    .hero h1 { font-size: 26px; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top">贴吧自动签到</a>
+    <div class="nav-links">
+      <a href="#features">功能</a>
+      <a href="#screenshot">截图</a>
+      <a href="#start">快速开始</a>
+      <a href="#config">配置</a>
+      <a href="#license">许可</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <h1>百度贴吧自动签到</h1>
+    <p class="sub">基于 Python + PySide6（Qt6）的原生桌面签到工具：左侧关注吧列表，右侧事件日志；底层负责登录校验、关注列表拉取与双接口签到。</p>
+    <div class="badges">
+      <span class="badge">语言 <b>Python 3.10+</b></span>
+      <span class="badge">界面 <b>PySide6 / Qt6</b></span>
+      <span class="badge">许可 <b>GPL-3.0</b></span>
+      <span class="badge">平台 <b>Windows</b></span>
+    </div>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="#start">快速开始</a>
+      <a class="btn btn-ghost" href="#features">查看功能</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section id="features">
+    <h2><span class="num">01</span>功能特性</h2>
+    <div class="grid">
+      <div class="card">
+        <h3><span class="dot"></span>多账户管理</h3>
+        <p>最多同时保存 6 个账户，支持添加、删除、内联改名与切换，各账户缓存相互隔离。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>两种登录录入</h3>
+        <p>内嵌浏览器登录一键导入 <code>BDUSS</code> / <code>STOKEN</code>；也可手动粘贴 Cookie。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>关注吧列表</h3>
+        <p>离线先加载本地快照，后台静默联网刷新；支持勾选排除、<code>Alt + 点击</code> 单独选定、全选 / 全不选。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>批量签到</h3>
+        <p>移动接口优先，失败自动回退 PC 接口；1~5 秒随机间隔防风控；日志实时输出经验、等级、连签天数与升级提示。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>签到状态标识</h3>
+        <p>每行右侧固定标识，已签到浅蓝、未签到橙色，一眼区分当日状态。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>新增帖数提示</h3>
+        <p>每次刷新记录各吧当前总帖数并永久缓存；悬停吧名查看「较上次刷新 +N 帖」，无增长则提示「无新帖子」。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>列表排序</h3>
+        <p>默认按信息完整度优先；可拖拽调整顺序，头像右键菜单支持置顶 / 上移 / 下移 / 置底，顺序自动保存。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>描述编辑</h3>
+        <p>悬停描述栏双击或按 <code>F2</code> 行内编辑，回车 / 失焦保存、<code>Esc</code> 取消。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>自动签到</h3>
+        <p>开关开启后，每次启动自动为已勾选的吧签到，完成后弹出 6 秒倒计时提示框，超时自动退出。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>重启程序</h3>
+        <p>日志区旁提供「重启程序」按钮，拉起新进程后退出当前；签到或拉取进行中不可重启。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>本地缓存</h3>
+        <p>当日已签到记录自动跳过；头像、元信息、清单快照、帖数基准持久化到本地，减少重复联网。</p>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>缓存清理</h3>
+        <p>一键清除当前账户的元信息、清单快照、帖数基准与全局头像缓存，保留自定义描述、排序与当日签到记录。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="screenshot">
+    <h2><span class="num">02</span>界面效果</h2>
+    <figure class="shot">
+      <img src="screenshots/demo-log.png" alt="签到日志与升级提示截图">
+      <figcaption>签到进度、经验 / 等级变化、连签天数与升级提示</figcaption>
+    </figure>
+  </section>
+
+  <section id="start">
+    <h2><span class="num">03</span>快速开始（源码运行）</h2>
+    <ul class="checks">
+      <li><b>环境要求</b>：Windows、Python 3.10+；依赖见 <code>requirements.txt</code>。</li>
+    </ul>
+    <pre><code># 克隆仓库并进入目录
+git clone &lt;仓库地址&gt;
+cd tieba-sign
+
+# 安装依赖
+python -m pip install -r requirements.txt
+
+# 启动程序
+python tieba_sign_gui.py</code></pre>
+    <p style="color: var(--muted); font-size: 14px;">Windows 下也可直接双击 <code>run.bat</code>（首次自动安装依赖，再以无控制台窗口方式启动）。</p>
+
+    <h2 style="margin-top: 32px;"><span class="num">04</span>打包成 exe</h2>
+    <pre><code>python -m pip install -r requirements-dev.txt
+python -m PyInstaller --noconfirm --clean TiebaSign.spec</code></pre>
+    <p style="color: var(--muted); font-size: 14px;">产物位于 <code>dist/TiebaSign/</code>，<code>TiebaSign.exe</code> 与 <code>_internal/</code> 需放在同一目录。</p>
+  </section>
+
+  <section id="config">
+    <h2><span class="num">05</span>配置说明</h2>
+    <p style="color: var(--muted); font-size: 14px; margin-bottom: 12px;">首次运行后在程序目录生成 <code>config.json</code>（含登录凭据，<b>请勿外传、勿提交到仓库</b>），可参考 <code>config.example.json</code>。</p>
+    <table>
+      <thead>
+        <tr><th>字段</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>accounts</code></td><td>已保存账户列表；<code>id</code> 由 <code>BDUSS</code> 生成（md5 前 8 位），<code>label</code> 为备注名。</td></tr>
+        <tr><td><code>current</code></td><td>当前生效账户的 <code>id</code>，切换账户时自动更新。</td></tr>
+        <tr><td><code>min_delay</code> / <code>max_delay</code></td><td>相邻签到随机间隔秒数，默认 1~5，不建议调小。</td></tr>
+        <tr><td><code>sign_api</code></td><td><code>mobile</code>：移动接口优先，失败回退 PC；<code>pc</code>：仅 PC 接口。</td></tr>
+        <tr><td><code>auto_sign</code></td><td>是否启动后自动签到。</td></tr>
+        <tr><td><code>mode</code> / <code>target_list</code> / <code>exclude_list</code></td><td>命令行备用参数；窗口界面通过勾选控制排除，无需手改。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <div class="notice">
+      本项目仅用于学习与个人自动化，不发帖、不灌水、不点赞；使用前请遵守贴吧用户协议。Cookie 等同于账号登录凭证，只保存在本机，请勿截图、发给他人或提交到任何远端仓库。接口字段或签名规则可能随贴吧版本变更，相关逻辑需按现场抓包结果调整。
+    </div>
+  </section>
+
+</main>
+
+<footer id="license">
+  <div class="wrap">
+    本项目采用 <b>GPL-3.0</b> 许可证 · 使用者需自行承担运行后果
+  </div>
+</footer>
+
+</body>
+</html>

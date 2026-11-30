@@ -1,0 +1,11 @@
+{
+  "mode": "all",
+  "target_list": [],
+  "exclude_list": [],
+  "min_delay": 1,
+  "max_delay": 5,
+  "sign_api": "mobile",
+  "auto_sign": false,
+  "current": "",
+  "accounts": []
+}
