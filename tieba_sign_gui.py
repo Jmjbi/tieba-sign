@@ -26,9 +26,438 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QListWidget, QListWidgetItem, QTextEdit,
     QMessageBox, QGroupBox, QCheckBox, QFrame, QLineEdit,
-    QDialogButtonBox, QComboBox, QDialog, QFormLayout, QVBoxLayout, QSplitter,
-    QTreeWidget, QTreeWidgetItem, QStyle, QMenu,
+    QDialogButtonBox, QComboBox, QDialog, QFormLayout, QSplitter,
+    QTreeWidget, QTreeWidgetItem, QStyle, QMenu, QFileDialog,
 )
+
+
+# 日志分隔线固定样式
+SEP_LINE = "=====——====="
+
+# 应用版本号(显示在右下角重启按钮左侧)
+APP_VERSION = "v1.1.0"
+
+# ---------- 界面文案双语字典 ----------
+TRANS = {
+    "zh": {
+        "window_title": "贴吧自动签到",
+        "help_btn": "如何切换账户",
+        "alt_hint": "Alt+点击复选框单独选定该吧",
+        "clear_btn": "清理缓存",
+        "auto_on": "自动签到：开",
+        "auto_off": "自动签到：关",
+        "group_a": "A · 关注的吧",
+        "group_b": "B · 事件窗口",
+        "refresh_btn": "获取贴吧信息",
+        "refreshing": "刷新中…",
+        "check_all": "全选",
+        "uncheck_all": "全不选",
+        "view_undone": "查看未签",
+        "manage": "管理账户",
+        "switch": "切换账户",
+        "start": "开始签到",
+        "quit": "退出程序",
+        "restart": "重启程序",
+        "status_ready": "就绪",
+        "menu_top": "移至最上方",
+        "menu_up": "向上一行",
+        "menu_down": "向下一行",
+        "menu_bottom": "移至最下方",
+        "avatar_refresh": "重新获取头像",
+        "avatar_local": "本地上传图片",
+        "avatar_pick_title": "选择头像图片",
+        "avatar_refresh_ok": "[%s] 头像已重新获取。",
+        "avatar_refresh_fail": "[%s] 联网未取到头像，请从本地选择图片。",
+        "avatar_local_ok": "[%s] 头像已替换为本地图片。",
+        "avatar_read_fail": "[%s] 头像读取失败。",
+        "desc_empty": "暂无描述",
+        "desc_missing": "未获取到描述",
+        "tip_members": "会员 %s",
+        "tip_threads": "帖子 %s",
+        "tip_edit": "双击或按 F2 编辑描述",
+        "exp": "当前经验 %s",
+        "badge_done": "已签到",
+        "badge_undone": "未签到",
+        "thread_none": "无新帖子",
+        "thread_delta": "较上次刷新 +%d 帖",
+        "name_suffix": "%s 吧",
+        "status_done": "今日状态：%s",
+        "clear_title": "清理缓存",
+        "clear_body": (
+            "本次清理将删除以下本地缓存：\n"
+            "· 本地头像文件与头像映射；\n"
+            "· 各吧元信息缓存（会员数、帖子数、分类、头像链接等）；\n"
+            "· 关注清单离线快照。\n\n"
+            "以下内容会保留，不会被删除：\n"
+            "· 账户登录凭据；\n"
+            "· 自定义描述、拖拽排序、当日签到记录。\n\n"
+            "清理后程序将自动退出，下次启动需重新联网加载。"
+        ),
+        "clear_warn": "「全部删除」将清空本机所有数据（含账户凭据、描述、排序、缓存），不可恢复。",
+        "wipe": "全部删除",
+        "confirm": "确认",
+        "cancel": "取消",
+        "wipe_title": "全部删除",
+        "wipe_body": (
+            "将删除本机全部数据，且不可恢复：\n"
+            "· 账户登录凭据与已保存的全部账户；\n"
+            "· 各吧缓存、自定义描述、拖拽排序、当日签到记录；\n"
+            "· 头像、头像映射与离线快照。\n\n"
+            "确认全部删除并退出？"
+        ),
+        "wipe_yes": "确认全部删除",
+        "help_title": "如何切换账户",
+        "help_ok": "知道了",
+        "help_body": (
+            "一、管理账户（添加 / 重新导入 / 删除）\n"
+            "点 A 板块的「管理账户」：可添加新账户、重新导入所选账户、删除所选账户，最多同时保存 %d 个。\n"
+            "账户登录态出问题时，选中它点「重新导入…」即可覆盖更新凭据，无需先删除再添加。\n"
+            "方式 A · 浏览器登录导入（推荐）：\n"
+            "1. 在管理账户对话框点「添加新账户…」（或「重新导入…」）→「浏览器登录导入…」；\n"
+            "2. 在弹出的独立页面里登录你的贴吧账号；\n"
+            "3. 登录成功后点「读取并导入」，程序自动读取 BDUSS/STOKEN 回填，再点「校验并添加 / 覆盖」。\n\n"
+            "方式 B · 手动粘贴 Cookie：\n"
+            "1. 在电脑浏览器（Chrome / Edge）打开并登录 https://tieba.baidu.com ；\n"
+            "2. 按 F12 →「网络（Network）」面板刷新页面，任选一条发往 tieba.baidu.com 的请求，在请求头 Cookie 中找到；\n"
+            "3. 复制 BDUSS 与 STOKEN 两项的值，粘贴到添加账户表单。\n\n"
+            "二、切换账户\n"
+            "1. 点 A 板块的「切换账户」；\n"
+            "2. 下拉选择要使用的账户，点「切换」；程序校验该账户登录态，成功后重建会话并刷新列表；\n"
+            "3. 校验失败会弹窗提示且不切换，需重新登录或提取 Cookie。\n\n"
+            "三、勾选贴吧\n"
+            "· 默认勾选全部关注吧，取消勾选即本次排除；\n"
+            "· 按住 Alt 点击某吧的复选框，可只选定该吧（其余自动取消勾选）。\n\n"
+            "四、说明\n"
+            "· 内嵌浏览器为独立临时环境，不读取也不共享你本机浏览器的 Cookie；\n"
+            "· 头像、描述等信息永久缓存到本机以加快加载；缺少信息的吧会在缓存加载后后台补取；\n"
+            "· 各账户的元信息、清单快照、自定义描述、排序、当日签到记录分别保存，互不串号；头像全局共享；\n"
+            "· Cookie 等同于账号登录凭证，仅保存在本机 config.json，请勿截图、外发或提交到远端仓库。"
+        ),
+        "import_title": "账户凭据导入",
+        "label_ph": "备注名（可空）",
+        "bduss_ph": "粘贴 BDUSS",
+        "stoken_ph": "粘贴 STOKEN（可空）",
+        "label_row": "备注",
+        "import_btn": "浏览器登录导入…",
+        "ok_add": "校验并添加",
+        "ok_overwrite": "校验并覆盖",
+        "tip": "提示",
+        "manage_title": "管理账户",
+        "manage_hint": "已保存的账户（最多 %d 个）：双击「名称」可自定义改名。",
+        "col_index": "序号",
+        "col_name": "名称",
+        "add": "添加新账户…",
+        "reimport": "重新导入…",
+        "del": "删除所选",
+        "close": "关闭",
+        "cur_mark": "  · 当前",
+        "account_n": "账户%d",
+        "unnamed": "未命名",
+        "max_acc": "最多同时保存 %d 个账户，请先删除一个。",
+        "select_reimport": "请先选择要重新导入的账户。",
+        "select_del": "请先选择要删除的账户。",
+        "keep_one": "至少保留一个账户，无法删除。",
+        "del_title": "删除账户",
+        "del_body": "确定删除账户「%s」？\n其本地缓存（清单/元信息/排序/描述/当日签到）将一并清除。",
+        "del_yes": "删除",
+        "switch_title": "切换账户",
+        "switch_prompt": "选择要切换的账户：",
+        "switch_ok": "切换",
+        "no_account": "没有可切换的账户，请先添加。",
+        "verify_ok": "校验通过。",
+        "verify_empty": "BDUSS 为空。",
+        "verify_expired": "登录态失效：BDUSS/STOKEN 可能已过期，请重新提取。",
+        "verify_err": "校验异常：%s",
+        "msg_ok": "确定",
+        "log_switched": "已切换到账户：%s",
+        "log_updating": "正在更新信息中……",
+        "log_uncaught": "未捕获异常：%s",
+        "log_progress": "(%d/%d) 正在签到：%s",
+        "log_upgrade": "🎉 恭喜升级！Lv.%s → Lv.%s",
+        "log_bonus": "本次签到 %s · 已连续签到 %s",
+        "cont_day": "%s 天",
+        "log_already": "今日已签到 · %s",
+        "log_risk": "触发风控/验证码，为保护账号中止后续签到。",
+        "log_skip": "[%s] 今日已签到，跳过。",
+        "log_all_done": "所选贴吧今日均已签到，无需操作。",
+        "log_start": "开始签到，本次 %d 个贴吧。",
+        "log_summary": "签到完成：成功 %d，已签到 %d，失败 %d。",
+        "log_fail_detail": "失败明细：",
+        "log_no_forum_auto": "没有勾选任何贴吧，本次自动签到未执行。",
+        "log_no_forum_manual": "没有勾选任何贴吧，请先勾选需要签到的吧。",
+        "log_no_config_auto": "自动签到未能开始：未找到配置文件，请先填写凭据。",
+        "log_no_bduss_auto": "自动签到未能开始：BDUSS 为空，请先填入凭据。",
+        "log_expired_auto": "自动签到未能开始：登录态失效，请重新提取 Cookie。",
+        "log_verify_err_auto": "自动签到未能开始：登录校验异常：%s",
+        "log_snapshot": "已从本地缓存加载 %d 个贴吧。",
+        "log_snapshot2": "已从本地缓存加载 %d 个贴吧，正在后台刷新…",
+        "log_refreshing": "正在刷新列表，请稍候…",
+        "refresh_busy": "正在刷新中，请稍候…",
+        "fetching_list": "正在拉取关注列表…",
+        "join_sep": "、",
+        "log_refresh_start": "开始刷新列表，正在联网获取…",
+        "log_slow": "关注的贴吧越多加载速度可能越慢哦……",
+        "log_format_err": "错误：刷新返回数据格式异常，请重试。",
+        "log_fetched": "共 %d 个关注贴吧。",
+        "log_fetched2": "拉取到关注贴吧 %d 个。",
+        "log_missing_info": "缺少信息、已尝试补取仍未获取：%s",
+        "log_fetch_failed": "错误：%s",
+        "log_auto_on": "已开启自动签到：下次启动程序将自动签到。",
+        "log_auto_off": "已关闭自动签到。",
+        "log_exit_clicks": "退出需再点击 %d 次。",
+        "status_click_exit": "再点击 %d 次退出程序。",
+        "quit_confirm": "退出程序（再点 %d 次）",
+        "restart_busy_sign": "正在签到中，请等待签到结束后再重启。",
+        "restart_busy_fetch": "正在获取贴吧信息，请稍候再重启。",
+        "auto_exit_title": "签到完成",
+        "auto_exit_text": "自动签到已完成。%d 秒内点击「取消」可留在程序，否则程序将自动退出。",
+        "sign_done_title": "签到结束",
+        "sign_quit": "退出",
+        "sign_ok": "确定",
+        "risk_summary": "本次因风控/验证码中止，未完成全部签到。",
+        "fetch_no_bduss": "config.json 中 BDUSS 为空，请先从浏览器 Cookie 提取填入。",
+        "fetch_expired": "登录态失效：BDUSS/STOKEN 可能已过期，请重新提取 Cookie。",
+        "fetch_no_tbs": "未获取到 tbs 令牌，返回：%s",
+        "fetch_redirect": "登录会话不完整或已失效：被反复跳转至登录页（重定向超限），请在「管理账户」重新登录导入。",
+        "fetch_exc": "拉取关注列表异常：%s",
+        "import_dlg_title": "浏览器登录导入",
+        "import_dlg_tip": "在下方页面登录你的贴吧账号；登录成功后点「读取并导入」。凭证仅保存在本机。",
+        "import_wait": "尚未读取到登录凭证。",
+        "import_read": "读取并导入",
+        "import_detected": "检测到 BDUSS，可点「读取并导入」。",
+        "import_no_bduss": "未读取到 BDUSS，请确认已在页面内登录成功后再试。",
+        "import_done": "已读取到登录凭证。",
+        "import_fail": "读取失败：%s",
+        "import_unavailable": "内嵌浏览器不可用：%s",
+        "reimport_ok": "重新导入成功。",
+        "ri_not_found": "未找到原账户。",
+        "ri_empty_bduss": "BDUSS 为空。",
+        "ri_dup": "新登录态对应的账户已在列表中（%s），无需重复导入。",
+        "fetch_failed_status": "拉取失败",
+        "status_sign_done": "签到结束",
+        "manual_no_config": "未找到 config.json，请先填写凭据。",
+        "manual_no_bduss": "BDUSS 为空，请先在 config.json 填入凭据。",
+        "manual_expired": "登录态失效，请重新提取 Cookie。",
+        "manual_verify_err": "登录校验异常：%s",
+        "manual_all_done": "所选贴吧今日均已签到。",
+        "placeholder_custom": "自定义名称",
+    },
+    "en": {
+        "window_title": "Tieba Auto Sign",
+        "help_btn": "How to switch account",
+        "alt_hint": "Alt+click a checkbox to select only that forum",
+        "clear_btn": "Clear cache",
+        "auto_on": "Auto sign: On",
+        "auto_off": "Auto sign: Off",
+        "group_a": "A · Followed forums",
+        "group_b": "B · Event log",
+        "refresh_btn": "Refresh info",
+        "refreshing": "Refreshing…",
+        "check_all": "Select all",
+        "uncheck_all": "Deselect all",
+        "view_undone": "Undone first",
+        "manage": "Manage accounts",
+        "switch": "Switch account",
+        "start": "Start signing",
+        "quit": "Exit",
+        "restart": "Restart",
+        "status_ready": "Ready",
+        "menu_top": "Move to top",
+        "menu_up": "Move up",
+        "menu_down": "Move down",
+        "menu_bottom": "Move to bottom",
+        "avatar_refresh": "Re-fetch avatar",
+        "avatar_local": "Upload local image",
+        "avatar_pick_title": "Choose avatar image",
+        "avatar_refresh_ok": "[%s] Avatar re-fetched.",
+        "avatar_refresh_fail": "[%s] Avatar not online; choose a local image.",
+        "avatar_local_ok": "[%s] Avatar replaced with local image.",
+        "avatar_read_fail": "[%s] Failed to read avatar.",
+        "desc_empty": "No description available",
+        "desc_missing": "No description fetched",
+        "tip_members": "Members %s",
+        "tip_threads": "Posts %s",
+        "tip_edit": "Double-click or press F2 to edit",
+        "exp": "Current exp %s",
+        "badge_done": "Signed",
+        "badge_undone": "Not signed",
+        "thread_none": "No new posts",
+        "thread_delta": "+%d posts since last refresh",
+        "name_suffix": "%s",
+        "status_done": "Today: %s",
+        "clear_title": "Clear cache",
+        "clear_body": (
+            "This will delete the following local cache:\n"
+            "· Avatar files and avatar mapping;\n"
+            "· Per-forum meta cache (members, posts, category, avatar link, etc.);\n"
+            "· Offline snapshot of the followed-forum list.\n\n"
+            "The following will be kept:\n"
+            "· Account credentials;\n"
+            "· Custom descriptions, drag order, today's sign records.\n\n"
+            "The app exits after clearing; reload online on next launch."
+        ),
+        "clear_warn": "\"Delete all\" erases every local record (credentials, descriptions, order, cache) and cannot be undone.",
+        "wipe": "Delete all",
+        "confirm": "Confirm",
+        "cancel": "Cancel",
+        "wipe_title": "Delete all",
+        "wipe_body": (
+            "All local data will be deleted and cannot be recovered:\n"
+            "· Credentials and all saved accounts;\n"
+            "· Forum cache, custom descriptions, drag order, today's sign records;\n"
+            "· Avatars, avatar mapping and offline snapshot.\n\n"
+            "Delete everything and exit?"
+        ),
+        "wipe_yes": "Delete all",
+        "help_title": "How to switch account",
+        "help_ok": "Got it",
+        "help_body": (
+            "1. Manage accounts (add / re-import / delete)\n"
+            "Click Manage accounts in panel A to add an account, re-import the selected one, or delete it; up to %d accounts can be saved.\n"
+            "If a session goes stale, select it and click Re-import… to overwrite the credentials; no need to delete and re-add first.\n"
+            "Method A · Import via browser (recommended):\n"
+            "1. In the account dialog, click Add account… (or Re-import…) → Import via browser…;\n"
+            "2. Log in to your Tieba account on the popup page;\n"
+            "3. Once logged in, click Read & import; the app fills in BDUSS/STOKEN, then click Verify & add / overwrite.\n\n"
+            "Method B · Paste Cookie manually:\n"
+            "1. Open https://tieba.baidu.com and log in in your desktop browser (Chrome / Edge);\n"
+            "2. Press F12 → Network panel, refresh, pick any request to tieba.baidu.com and find its Cookie header;\n"
+            "3. Copy the BDUSS and STOKEN values and paste them into the add-account form.\n\n"
+            "2. Switch account\n"
+            "1. Click Switch account in panel A;\n"
+            "2. Pick an account from the dropdown and click Switch; the app verifies the session, rebuilds it and refreshes the list;\n"
+            "3. If verification fails, a prompt appears and the switch is aborted; log in or re-extract the Cookie.\n\n"
+            "3. Select forums\n"
+            "· All followed forums are checked by default; uncheck to exclude them this run;\n"
+            "· Hold Alt and click a forum's checkbox to select only that forum (others are unchecked automatically).\n\n"
+            "4. Notes\n"
+            "· The embedded browser is an isolated temporary environment; it does not read or share your desktop browser's Cookie;\n"
+            "· Avatars, descriptions and other info are cached locally for faster loading; forums missing info are fetched in the background after cache load;\n"
+            "· Per-account meta, list snapshot, custom descriptions, order and today's sign records are stored separately and never mixed; avatars are shared globally;\n"
+            "· Cookie is equivalent to login credentials; it stays in config.json on this device only — do not screenshot, share or push it to any remote repo."
+        ),
+        "import_title": "Import credentials",
+        "label_ph": "Label (optional)",
+        "bduss_ph": "Paste BDUSS",
+        "stoken_ph": "Paste STOKEN (optional)",
+        "label_row": "Label",
+        "import_btn": "Import via browser…",
+        "ok_add": "Verify & add",
+        "ok_overwrite": "Verify & overwrite",
+        "tip": "Notice",
+        "manage_title": "Manage accounts",
+        "manage_hint": "Saved accounts (max %d): double-click a name to rename it.",
+        "col_index": "#",
+        "col_name": "Name",
+        "add": "Add account…",
+        "reimport": "Re-import…",
+        "del": "Delete selected",
+        "close": "Close",
+        "cur_mark": " · Current",
+        "account_n": "Account %d",
+        "unnamed": "Unnamed",
+        "max_acc": "At most %d accounts can be saved; delete one first.",
+        "select_reimport": "Select an account to re-import first.",
+        "select_del": "Select an account to delete first.",
+        "keep_one": "At least one account must remain.",
+        "del_title": "Delete account",
+        "del_body": "Delete account \"%s\"?\nIts local cache (list/meta/order/description/today's signs) will be removed too.",
+        "del_yes": "Delete",
+        "switch_title": "Switch account",
+        "switch_prompt": "Choose an account:",
+        "switch_ok": "Switch",
+        "no_account": "No account available; add one first.",
+        "verify_ok": "Verified.",
+        "verify_empty": "BDUSS is empty.",
+        "verify_expired": "Session expired: BDUSS/STOKEN may have expired; re-extract the Cookie.",
+        "verify_err": "Verification error: %s",
+        "msg_ok": "OK",
+        "log_switched": "Switched to account: %s",
+        "log_updating": "Updating…",
+        "log_uncaught": "Uncaught error: %s",
+        "log_progress": "(%d/%d) Signing: %s",
+        "log_upgrade": "🎉 Level up! Lv.%s → Lv.%s",
+        "log_bonus": "+%s signed · %s-day streak",
+        "cont_day": "%s days",
+        "log_already": "Already signed today · %s",
+        "log_risk": "Risk control / captcha triggered; stopped to protect the account.",
+        "log_skip": "[%s] Already signed today, skipped.",
+        "log_all_done": "All selected forums already signed today; nothing to do.",
+        "log_start": "Start signing: %d forums this run.",
+        "log_summary": "Done: %d signed, %d already, %d failed.",
+        "log_fail_detail": "Failures:",
+        "log_no_forum_auto": "No forum checked; auto sign skipped.",
+        "log_no_forum_manual": "Check at least one forum first.",
+        "log_no_config_auto": "Auto sign failed: config not found; enter credentials first.",
+        "log_no_bduss_auto": "Auto sign failed: BDUSS is empty; enter credentials first.",
+        "log_expired_auto": "Auto sign failed: session expired; re-extract the Cookie.",
+        "log_verify_err_auto": "Auto sign failed: verification error: %s",
+        "log_snapshot": "Loaded %d forums from local cache.",
+        "log_snapshot2": "Loaded %d forums from local cache; refreshing in background…",
+        "log_refreshing": "Refreshing list, please wait…",
+        "refresh_busy": "Refreshing, please wait…",
+        "fetching_list": "Fetching followed list…",
+        "join_sep": ", ",
+        "log_refresh_start": "Refreshing list, fetching online…",
+        "log_slow": "More followed forums may load more slowly…",
+        "log_format_err": "Error: malformed refresh data; please retry.",
+        "log_fetched": "%d forums followed.",
+        "log_fetched2": "Fetched %d followed forums.",
+        "log_missing_info": "Missing info after retry: %s",
+        "log_fetch_failed": "Error: %s",
+        "log_auto_on": "Auto sign on: will sign on next launch.",
+        "log_auto_off": "Auto sign off.",
+        "log_exit_clicks": "Click Exit %d more time(s).",
+        "status_click_exit": "Click %d more time(s) to exit.",
+        "quit_confirm": "Exit (%d more)",
+        "restart_busy_sign": "Signing in progress; wait until done before restart.",
+        "restart_busy_fetch": "Refreshing; wait before restarting.",
+        "auto_exit_title": "Signing done",
+        "auto_exit_text": "Auto sign finished. Click Cancel within %d s to stay; otherwise the app exits.",
+        "sign_done_title": "Finished",
+        "sign_quit": "Exit",
+        "sign_ok": "OK",
+        "risk_summary": "Aborted due to risk control; not all forums signed.",
+        "fetch_no_bduss": "BDUSS is empty in config.json; extract it from the browser Cookie first.",
+        "fetch_expired": "Session expired: BDUSS/STOKEN may have expired; re-extract the Cookie.",
+        "fetch_no_tbs": "tbs token not obtained; response: %s",
+        "fetch_redirect": "Session incomplete or expired: repeatedly redirected to the login page; re-import via Manage accounts.",
+        "fetch_exc": "Failed to fetch followed list: %s",
+        "import_dlg_title": "Import via browser",
+        "import_dlg_tip": "Log in to your Tieba account on the page below; once logged in, click Read & import. Credentials stay on this device only.",
+        "import_wait": "No login credentials read yet.",
+        "import_read": "Read & import",
+        "import_detected": "BDUSS detected; click Read & import.",
+        "import_no_bduss": "No BDUSS read; make sure you logged in on the page first.",
+        "import_done": "Credentials read.",
+        "import_fail": "Read failed: %s",
+        "import_unavailable": "Embedded browser unavailable: %s",
+        "reimport_ok": "Re-import succeeded.",
+        "ri_not_found": "Original account not found.",
+        "ri_empty_bduss": "BDUSS is empty.",
+        "ri_dup": "An account for this login already exists (%s); no need to import again.",
+        "fetch_failed_status": "Fetch failed",
+        "status_sign_done": "Finished",
+        "manual_no_config": "config.json not found; enter credentials first.",
+        "manual_no_bduss": "BDUSS is empty; enter it in config.json.",
+        "manual_expired": "Session expired; re-extract the Cookie.",
+        "manual_verify_err": "Verification error: %s",
+        "manual_all_done": "All selected forums already signed today.",
+        "placeholder_custom": "Custom name",
+    },
+}
+
+
+def _tr(lang: str, key: str, *a, **kw) -> str:
+    s = TRANS.get(lang, {}).get(key) or TRANS["zh"].get(key, key)
+    try:
+        if a:
+            s = s % a
+        elif kw:
+            s = s % kw
+    except Exception:
+        pass
+    return s
 
 
 class _LogStub:
@@ -125,9 +554,10 @@ class LoginImportDialog(QDialog):
 
     captured = Signal(str, str, dict)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, lang="zh"):
         super().__init__(parent)
-        self.setWindowTitle("浏览器登录导入")
+        self.lang = lang
+        self.setWindowTitle(_tr(lang, "import_dlg_title"))
         self.resize(960, 700)
         self._bduss = ""
         self._stoken = ""
@@ -138,7 +568,7 @@ class LoginImportDialog(QDialog):
         from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
 
         lay = QVBoxLayout(self)
-        tip = QLabel("在下方页面登录你的贴吧账号；登录成功后点「读取并导入」。凭证仅保存在本机。")
+        tip = QLabel(_tr(lang, "import_dlg_tip"))
         tip.setWordWrap(True)
         lay.addWidget(tip)
 
@@ -150,12 +580,12 @@ class LoginImportDialog(QDialog):
         self.view.setUrl("https://tieba.baidu.com")
         lay.addWidget(self.view, 1)
 
-        self.status = QLabel("尚未读取到登录凭证。")
+        self.status = QLabel(_tr(lang, "import_wait"))
         lay.addWidget(self.status)
 
         btns = QHBoxLayout()
-        self.btn_read = QPushButton("读取并导入")
-        self.btn_cancel = QPushButton("取消")
+        self.btn_read = QPushButton(_tr(lang, "import_read"))
+        self.btn_cancel = QPushButton(_tr(lang, "cancel"))
         btns.addStretch(1)
         btns.addWidget(self.btn_read)
         btns.addWidget(self.btn_cancel)
@@ -179,7 +609,7 @@ class LoginImportDialog(QDialog):
         name = self._cookie_name(cookie)
         self._cookies[name] = self._cookie_value(cookie)
         if name == "BDUSS":
-            self.status.setText("检测到 BDUSS，可点「读取并导入」。")
+            self.status.setText(_tr(self.lang, "import_detected"))
 
     def _on_cookie_removed(self, cookie):
         self._cookies.pop(self._cookie_name(cookie), None)
@@ -189,31 +619,37 @@ class LoginImportDialog(QDialog):
             bduss = self._cookies.get("BDUSS", "")
             stoken = self._cookies.get("STOKEN", "")
             if not bduss:
-                self.status.setText("未读取到 BDUSS，请确认已在页面内登录成功后再试。")
+                self.status.setText(_tr(self.lang, "import_no_bduss"))
                 return
             self._bduss, self._stoken = bduss, stoken
-            self.status.setText("已读取到登录凭证。")
+            self.status.setText(_tr(self.lang, "import_done"))
             self.captured.emit(bduss, stoken, dict(self._cookies))
             self.accept()
         except Exception as e:  # 槽内异常不要被 Qt 静默吞掉, 回显到状态行
-            self.status.setText("读取失败：%s" % e)
+            self.status.setText(_tr(self.lang, "import_fail", e))
 
 
 class ForumRow(QFrame):
     """单个贴吧卡片: 头像 | 名字(原名+ 吧) | 描述(可双击/F2 编辑) | 勾选框。"""
 
     alt_selected = Signal(object)
-    context_requested = Signal(object, object)  # row, 全局坐标
+    context_requested = Signal(object, object)  # row, 全局坐标(排序菜单)
+    avatar_requested = Signal(object, object)  # row, 全局坐标(头像菜单)
 
     def __init__(self, name, avatar="", desc="", members="", threads="",
-                 category="", exp="", level="", title="", thread_delta=None, parent=None):
+                 category="", exp="", level="", title="", thread_delta=None,
+                 desc_en="", category_en="", lang="zh", parent=None):
         super().__init__(parent)
         self.name = name
+        self.lang = lang
+        self.desc_zh = desc or ""
+        self.desc_en = desc_en or ""
+        self.category_zh = category or ""
+        self.category_en = category_en or ""
         self.default_desc = desc or ""
         self.avatar_path = avatar or ""
         self.members = members
         self.threads = threads
-        self.category = category
         self.exp = exp
         self.level = level
         self.title = title
@@ -243,9 +679,10 @@ class ForumRow(QFrame):
         self._field_splitter.setChildrenCollapsible(False)
         self._field_splitter.setHandleWidth(6)
 
-        # 名字板块: 原名 + 空格占位 + “吧”
-        self.name_label = QLabel("%s 吧" % name)
+        # 名字板块: 原名(中文界面带“吧”后缀, 英文界面仅显示原名)
+        self.name_label = QLabel(_tr(self.lang, "name_suffix", name))
         self.name_label.setMinimumWidth(110)
+        self.name_label.installEventFilter(self)
 
         # 描述板块
         desc_wrap = QWidget()
@@ -286,25 +723,44 @@ class ForumRow(QFrame):
         self.set_avatar(avatar)
 
     # ---------- 描述编辑 ----------
+    def _cur_default_desc(self) -> str:
+        return self.desc_en if self.lang == "en" and self.desc_en else self.desc_zh
+
+    def _cur_category(self) -> str:
+        return self.category_en if self.lang == "en" and self.category_en else self.category_zh
+
     def _current_desc(self) -> str:
-        return main.load_custom_desc(self.name) or self.default_desc
+        return main.load_custom_desc(self.name) or self._cur_default_desc()
+
+    def _has_other_info(self) -> bool:
+        """除描述外是否已取到其他元信息(头像/人数/帖子/分类)。"""
+        return bool(self.avatar_path or self.members or self.threads
+                    or self.category_zh or self.category_en)
+
+    def _desc_placeholder(self) -> str:
+        # 有其他信息但描述为空 -> 暂无描述; 完全未取到信息 -> 未获取到描述
+        return _tr(self.lang, "desc_empty" if self._has_other_info() else "desc_missing")
 
     def _refresh_desc(self):
-        self.desc_label.setText(self._current_desc() or "暂无描述")
+        self.desc_label.setText(self._current_desc() or self._desc_placeholder())
         tip = []
         if self.members:
-            tip.append("会员 %s" % self.members)
+            tip.append(_tr(self.lang, "tip_members", self.members))
         if self.threads:
-            tip.append("帖子 %s" % self.threads)
-        if self.category:
-            tip.append(self.category)
-        tip.append("双击或按 F2 编辑描述")
+            tip.append(_tr(self.lang, "tip_threads", self.threads))
+        if self._cur_category():
+            tip.append(self._cur_category())
+        tip.append(_tr(self.lang, "tip_edit"))
         self.desc_label.setToolTip(" · ".join(tip))
 
     def eventFilter(self, obj, event):
-        # 头像区域右键: 弹出排序菜单(由主窗口接收坐标并构建菜单)。
-        if obj is self.avatar_label and event.type() == QEvent.ContextMenu:
+        # 名字区域右键: 弹出排序菜单(由主窗口接收坐标并构建菜单)。
+        if obj is getattr(self, "name_label", None) and event.type() == QEvent.ContextMenu:
             self.context_requested.emit(self, event.globalPos())
+            return True
+        # 头像区域右键: 弹出头像菜单(重新获取 / 本地上传)。
+        if obj is self.avatar_label and event.type() == QEvent.ContextMenu:
+            self.avatar_requested.emit(self, event.globalPos())
             return True
         # Alt + 点击复选框: 单独选定该吧。修饰键同时取事件携带值与全局键盘状态,
         # 避免个别鼠标事件里 Alt 状态丢失导致断触; 命中后拦截 press/release,
@@ -329,7 +785,7 @@ class ForumRow(QFrame):
         if self._editing:
             return
         self._editing = True
-        self.desc_edit.setText(main.load_custom_desc(self.name) or self.default_desc)
+        self.desc_edit.setText(main.load_custom_desc(self.name) or self._cur_default_desc())
         self.desc_label.hide()
         self.desc_edit.show()
         self.desc_edit.setFocus()
@@ -362,39 +818,27 @@ class ForumRow(QFrame):
         else:
             self.avatar_label.setPixmap(_placeholder_pixmap(self.name))
 
-    def status_text(self) -> str:
-        parts = []
-        if self.exp:
-            parts.append("当前经验 %s" % self.exp)
-        if self.level:
-            parts.append("Lv.%s" % self.level)
-        if self.title:
-            parts.append(self.title)
-        return " · ".join(parts)
-
-    def set_thread_delta(self, delta):
-        """记录较上次刷新的新增帖数; None 表示无历史基准/未取到帖数。"""
-        self.thread_delta = delta
-        self._refresh_name_tooltip()
-
     def _thread_hint_text(self) -> str:
         if self.thread_delta is None:
-            return "无新帖子"
-        return "较上次刷新 +%d 帖" % self.thread_delta if self.thread_delta > 0 else "无新帖子"
+            return _tr(self.lang, "thread_none")
+        if self.thread_delta > 0:
+            return _tr(self.lang, "thread_delta", self.thread_delta)
+        return _tr(self.lang, "thread_none")
 
     def _refresh_name_tooltip(self):
-        lines = ["%s 吧" % self.name]
+        lines = [_tr(self.lang, "name_suffix", self.name)]
         if self._done is not None:
-            lines.append("今日状态：%s" % ("已签到" if self._done else "未签到"))
+            lines.append(_tr(self.lang, "status_done",
+                             _tr(self.lang, "badge_done" if self._done else "badge_undone")))
         lines.append(self._thread_hint_text())
         self.name_label.setToolTip("\n".join(lines))
 
     def set_done_hint(self, done: bool):
         self._done = done
-        state = "已签到" if done else "未签到"
+        state = _tr(self.lang, "badge_done" if done else "badge_undone")
         self._refresh_name_tooltip()
-        # 已签到: 浅蓝; 未签到: 橙色
-        bg, fg = ("#7db7f0", "#0f2740") if done else ("#f5a623", "#3d2700")
+        # 已签到: 绿色; 未签到: 橙色
+        bg, fg = ("#4caf50", "#0f2e12") if done else ("#ffb74d", "#3d2700")
         self.status_badge.setText(state)
         self.status_badge.setStyleSheet(
             "QLabel { border-radius: 4px; font-size: 10pt; font-weight: bold;"
@@ -468,47 +912,58 @@ class FetchWorker(QThread):
     forums_ready = Signal(dict)
     failed = Signal(str)
 
+    def __init__(self, lang="zh", parent=None):
+        super().__init__(parent)
+        self.lang = lang
+
     def run(self):
         try:
             cfg = main.load_config()
             if not cfg.get("BDUSS"):
-                self.failed.emit("config.json 中 BDUSS 为空，请先从浏览器 Cookie 提取填入。")
+                self.failed.emit(_tr(self.lang, "fetch_no_bduss"))
                 return
             sess = main.build_session(cfg)
             resp = sess.get(main.TBS_URL, timeout=10)
             data = resp.json()
             if int(data.get("is_login", 0)) != 1:
-                self.failed.emit("登录态失效：BDUSS/STOKEN 可能已过期，请重新提取 Cookie。")
+                self.failed.emit(_tr(self.lang, "fetch_expired"))
                 return
             if not data.get("tbs"):
-                self.failed.emit("未获取到 tbs 令牌，返回：%s" % data)
+                self.failed.emit(_tr(self.lang, "fetch_no_tbs", data))
                 return
             stub = _LogStub(lambda m: None)
             forums = main.fetch_followed(sess, stub)
 
             # 上次快照作为兜底: 本次联网未取到的字段沿用旧缓存
             snap = {f["name"]: f for f in main.load_list_snapshot()}
-            missing_desc = []
-            missing_avatar = []
+            missing_info = []
             for f in forums:
                 # 元信息/头像均为永久缓存: 命中本地缓存直接复用, 未命中才联网补取
                 meta = main.fetch_forum_meta(sess, f["name"])
+                meta["name"] = f["name"]
+                main.localize_meta(meta, self.lang, sess)
                 f["desc"] = meta["desc"]
+                f["desc_en"] = meta.get("desc_en", "")
                 f["members"] = meta["members"]
                 f["threads"] = meta["threads"]
                 f["category"] = meta["category"]
+                f["category_en"] = meta.get("category_en", "")
                 f["avatar"] = main.ensure_avatar(
                     sess, f["name"], meta["fpic"], stub) or ""
 
                 old = snap.get(f["name"], {})
                 if not f["desc"] and old.get("desc"):
                     f["desc"] = old["desc"]
+                if not f["desc_en"] and old.get("desc_en"):
+                    f["desc_en"] = old["desc_en"]
                 if not f["members"] and old.get("members"):
                     f["members"] = old["members"]
                 if not f["threads"] and old.get("threads"):
                     f["threads"] = old["threads"]
                 if not f["category"] and old.get("category"):
                     f["category"] = old["category"]
+                if not f["category_en"] and old.get("category_en"):
+                    f["category_en"] = old["category_en"]
                 if not f["avatar"] and old.get("avatar"):
                     f["avatar"] = old["avatar"]
                 # 经验/等级/称号同样以本次联网为准; 本次解析为空时沿用旧快照, 避免空值覆盖
@@ -519,20 +974,18 @@ class FetchWorker(QThread):
                 if not str(f.get("title", "")).strip() and old.get("title"):
                     f["title"] = old["title"]
 
-                if not f["desc"]:
-                    missing_desc.append(f["name"])
+                # 信息缺失以头像为准: 未取到头像(描述等其他字段缺失误并入)列入名单
                 if not f["avatar"]:
-                    missing_avatar.append(f["name"])
+                    missing_info.append(f["name"])
 
             main.save_list_snapshot(forums)
             self.forums_ready.emit({"forums": forums,
-                                    "missing_desc": missing_desc,
-                                    "missing_avatar": missing_avatar})
+                                    "missing_info": missing_info})
         except Exception as e:
             msg = str(e)
             if type(e).__name__ == "TooManyRedirects":
-                msg = "登录会话不完整或已失效：被反复跳转至登录页（重定向超限），请在「管理账户」重新登录导入。"
-            self.failed.emit("拉取关注列表异常：%s" % msg)
+                msg = _tr(self.lang, "fetch_redirect")
+            self.failed.emit(_tr(self.lang, "fetch_exc", msg))
 
 
 class SignWorker(QThread):
@@ -542,21 +995,28 @@ class SignWorker(QThread):
     progress = Signal(str)
     finished_run = Signal(dict, list, bool, list)
 
-    def __init__(self, cfg, sess, tbs, targets, parent=None):
+    def __init__(self, cfg, sess, tbs, targets, lang="zh", parent=None):
         super().__init__(parent)
         self.cfg = cfg
         self.sess = sess
         self.tbs = tbs
         self.targets = targets
+        self.lang = lang
 
-    @staticmethod
-    def _status_parts(exp, level, title) -> str:
-        parts = ["当前经验 %s" % main.format_exp_progress(level, exp)]
+    def _status_parts(self, exp, level, title) -> str:
+        parts = [_tr(self.lang, "exp", main.format_exp_progress(level, exp))]
         if str(level or "").strip():
             parts.append("Lv.%s" % level)
         if str(title or "").strip():
             parts.append(title)
         return " · ".join(parts)
+
+    def _loc_msg(self, msg: str) -> str:
+        """失败/接口原始消息: 英文版在线译为英文, 失败回退原文。"""
+        msg = str(msg or "")
+        if self.lang == "en" and msg:
+            return main.translate_text(msg, "en")
+        return msg
 
     def _refresh_one(self, kw: str, retries: int = 2) -> dict:
         """重拉关注列表, 返回该吧最新的 exp/level/title; 失败重试, 静默不回传日志。"""
@@ -590,7 +1050,7 @@ class SignWorker(QThread):
 
         for idx, t in enumerate(self.targets, start=1):
             kw = t["name"]
-            self.progress.emit("(%d/%d) 正在签到：%s" % (idx, total, kw))
+            self.progress.emit(_tr(self.lang, "log_progress", idx, total, kw))
 
             # 签前状态行(A-1): 取本次获取列表时缓存的等级/经验/称号; 吧名仅在此行输出一次
             self.log.emit("[%s] %s" % (
@@ -598,9 +1058,9 @@ class SignWorker(QThread):
 
             try:
                 status, msg, risk, info = main.do_sign(
-                    self.sess, self.cfg, self.tbs, kw, stub)
+                    self.sess, self.cfg, self.tbs, kw, stub, lang=self.lang)
             except Exception as e:
-                status, msg, risk, info = "failed", "未捕获异常：%s" % e, False, {}
+                status, msg, risk, info = "failed", _tr(self.lang, "log_uncaught", e), False, {}
 
             stats[status] = stats.get(status, 0) + 1
             if status == "failed":
@@ -609,7 +1069,7 @@ class SignWorker(QThread):
 
             if status == "success":
                 bonus = str(info.get("sign_bonus_point", "") or "").strip()
-                self.log.emit("正在更新信息中……")
+                self.log.emit(_tr(self.lang, "log_updating"))
                 # 稍候等服务端经验入账, 再重拉该吧最新等级/经验; 重拉失败按增量兜底估算
                 time.sleep(0.8)
                 latest = self._refresh_one(kw)
@@ -621,28 +1081,28 @@ class SignWorker(QThread):
                 upgraded = bool(old_lv) and bool(new_lv) and new_lv != old_lv
 
                 if upgraded:
-                    self.log.emit("🎉 恭喜升级！Lv.%s → Lv.%s" % (old_lv, new_lv))
+                    self.log.emit(_tr(self.lang, "log_upgrade", old_lv, new_lv))
                 # 签后状态行(A-2): 与签前(A-1)同一格式, 数值为签后最新值
                 self.log.emit(self._status_parts(exp, new_lv, title))
 
                 cont = str(info.get("cont_sign_num", "") or "").strip()
                 bonus_txt = "+%s" % bonus if bonus else "-"
-                cont_txt = "%s 天" % cont if cont else "-"
-                self.log.emit("本次签到 %s · 已连续签到 %s" % (bonus_txt, cont_txt))
+                cont_txt = _tr(self.lang, "cont_day", cont) if cont else "-"
+                self.log.emit(_tr(self.lang, "log_bonus", bonus_txt, cont_txt))
 
             elif status == "signed":
-                self.log.emit("今日已签到 · %s" %
-                              self._status_parts(t.get("exp", ""), t.get("level", ""), t.get("title", "")))
+                self.log.emit(_tr(self.lang, "log_already",
+                              self._status_parts(t.get("exp", ""), t.get("level", ""), t.get("title", ""))))
             else:
-                self.log.emit("-> %s" % msg)
+                self.log.emit("-> %s" % self._loc_msg(msg))
 
             if risk:
-                self.log.emit("触发风控/验证码，为保护账号中止后续签到。")
+                self.log.emit(_tr(self.lang, "log_risk"))
                 risk = True
                 break
 
             if idx < total:
-                self.log.emit("=====")
+                self.log.emit(SEP_LINE)
                 time.sleep(random.uniform(self.cfg["min_delay"], self.cfg["max_delay"]))
 
         self.finished_run.emit(stats, failures, risk, results)
@@ -654,6 +1114,7 @@ class MainWindow(QMainWindow):
         self.cfg = None
         self.sess = None
         self.tbs = None
+        self.lang = main.get_lang()
         # 先加载配置以确定当前账户目录, 再读当日签到缓存; 否则会读到 default 账户的缓存
         try:
             self.cfg = main.load_config()
@@ -665,14 +1126,21 @@ class MainWindow(QMainWindow):
         self._has_success = False   # 本次会话是否有成功签到
         self._quit_clicks = 0       # 未完成时退出按钮点击计数(三击退出)
         self._auto_run = False      # 本次是否由自动签到触发(结束后弹倒计时退出框)
+        self._forum_names = set()    # 当前列表吧名, 用于日志中把吧名标白
+        self._toggle_mode = "uncheck"  # 勾选切换取向: uncheck=下次清空 / check=下次全选
+        self._undone_view = False      # 是否处于"未签置顶"临时视图(仅内存)
+        self._preserved_order = None   # 临时视图前的原始顺序(吧名列表)
         self._build_ui()
         self._load_snapshot_then_refresh()
         # 启动后延迟触发一次自动签到(等待本地快照填充到列表)
         if main.get_auto_sign():
             QTimer.singleShot(1000, self._maybe_auto_sign)
 
+    def t(self, key: str, *a, **kw) -> str:
+        return _tr(self.lang, key, *a, **kw)
+
     def _build_ui(self):
-        self.setWindowTitle("贴吧自动签到")
+        self.setWindowTitle(self.t("window_title"))
         self.resize(880, 560)
         self.setStyleSheet(
             "QGroupBox { font-weight: bold; border: 1px solid #555;"
@@ -687,15 +1155,15 @@ class MainWindow(QMainWindow):
 
         # 顶部工具栏: 左侧帮助 + Alt 操作提示, 右侧清理缓存、自动签到(同一行)
         topbar = QHBoxLayout()
-        self.btn_help = QPushButton("如何切换账户")
+        self.btn_help = QPushButton(self.t("help_btn"))
         topbar.addWidget(self.btn_help)
-        hint = QLabel("Alt+点击复选框单独选定该吧")
-        hint.setStyleSheet("color: #9aa0ab;")
-        topbar.addWidget(hint)
+        self.hint = QLabel(self.t("alt_hint"))
+        self.hint.setStyleSheet("color: #9aa0ab;")
+        topbar.addWidget(self.hint)
         topbar.addStretch(1)
-        self.btn_clear = QPushButton("清理缓存")
+        self.btn_clear = QPushButton(self.t("clear_btn"))
         topbar.addWidget(self.btn_clear)
-        self.btn_auto = QPushButton("自动签到：关")
+        self.btn_auto = QPushButton(self.t("auto_off"))
         self.btn_auto.setCheckable(True)
         self.btn_auto.setMinimumHeight(32)
         topbar.addWidget(self.btn_auto)
@@ -706,13 +1174,13 @@ class MainWindow(QMainWindow):
         body.setHandleWidth(12)
 
         # A 板块（左）：关注的吧
-        group_a = QGroupBox("A · 关注的吧")
-        va = QVBoxLayout(group_a)
+        self.group_a = QGroupBox(self.t("group_a"))
+        va = QVBoxLayout(self.group_a)
         # 两行三列: 列1 获取贴吧信息独占两行(大按钮); 列2 上全不选/下全选;
         # 列3 上管理账户/下切换账户
         grid = QGridLayout()
         grid.setSpacing(6)
-        self.btn_refresh = QPushButton("获取贴吧信息")
+        self.btn_refresh = QPushButton(self.t("refresh_btn"))
         self.btn_refresh.setObjectName("btn_refresh")
         self.btn_refresh.setStyleSheet(
             "#btn_refresh { border: 2px solid #3b82f6; border-radius: 6px;"
@@ -720,17 +1188,17 @@ class MainWindow(QMainWindow):
             " font-size: 13pt; font-weight: bold; }"
             "#btn_refresh:disabled { border: 2px solid #3b82f6; color: #9aa0ab; }"
         )
-        self.btn_check_all = QPushButton("全选")
-        self.btn_uncheck_all = QPushButton("全不选")
-        self.btn_manage = QPushButton("管理账户")
-        self.btn_switch = QPushButton("切换账户")
-        for b in (self.btn_check_all, self.btn_uncheck_all,
+        self.btn_view_undone = QPushButton(self.t("view_undone"))
+        self.btn_toggle_check = QPushButton(self.t("uncheck_all"))
+        self.btn_manage = QPushButton(self.t("manage"))
+        self.btn_switch = QPushButton(self.t("switch"))
+        for b in (self.btn_view_undone, self.btn_toggle_check,
                   self.btn_manage, self.btn_switch):
             b.setMinimumHeight(32)
         self.btn_refresh.setMinimumHeight(56)
         grid.addWidget(self.btn_refresh, 0, 0, 2, 1)
-        grid.addWidget(self.btn_uncheck_all, 0, 1)
-        grid.addWidget(self.btn_check_all, 1, 1)
+        grid.addWidget(self.btn_view_undone, 0, 1)
+        grid.addWidget(self.btn_toggle_check, 1, 1)
         grid.addWidget(self.btn_manage, 0, 2)
         grid.addWidget(self.btn_switch, 1, 2)
         grid.setColumnStretch(0, 2)
@@ -746,39 +1214,43 @@ class MainWindow(QMainWindow):
         self.lw.model().rowsMoved.connect(lambda *a: self._save_order())
         va.addWidget(self.lw, 1)
 
-        self.btn_start = QPushButton("开始签到")
+        self.btn_start = QPushButton(self.t("start"))
         self.btn_start.setMinimumHeight(36)
         va.addWidget(self.btn_start)
-        body.addWidget(group_a)
+        body.addWidget(self.group_a)
 
         # B 板块（右）：事件窗口
-        group_b = QGroupBox("B · 事件窗口")
-        vb = QVBoxLayout(group_b)
+        self.group_b = QGroupBox(self.t("group_b"))
+        vb = QVBoxLayout(self.group_b)
         self.log_view = QTextEdit()
         self.log_view.setReadOnly(True)
         vb.addWidget(self.log_view, 1)
-        self.btn_quit = QPushButton("退出程序")
+        self.btn_quit = QPushButton(self.t("quit"))
         self.btn_quit.setMinimumHeight(36)
         self._apply_quit_style()
         vb.addWidget(self.btn_quit)
-        body.addWidget(group_b)
+        body.addWidget(self.group_b)
         body.setStretchFactor(0, 1)
         body.setStretchFactor(1, 1)
 
         root.addWidget(body, 1)
 
         status_row = QHBoxLayout()
-        self.lbl_status = QLabel("就绪")
+        self.lbl_status = QLabel(self.t("status_ready"))
         status_row.addWidget(self.lbl_status)
         status_row.addStretch(1)
-        self.btn_restart = QPushButton("重启程序")
+        self.lbl_version = QLabel(APP_VERSION)
+        self.lbl_version.setStyleSheet("color:#9aa0ab;")
+        self.lbl_version.setMinimumHeight(30)
+        status_row.addWidget(self.lbl_version)
+        self.btn_restart = QPushButton(self.t("restart"))
         self.btn_restart.setMinimumHeight(30)
         status_row.addWidget(self.btn_restart)
         root.addLayout(status_row)
 
         self.btn_refresh.clicked.connect(self.on_refresh)
-        self.btn_check_all.clicked.connect(lambda: self._set_all(True))
-        self.btn_uncheck_all.clicked.connect(lambda: self._set_all(False))
+        self.btn_toggle_check.clicked.connect(self._on_toggle_check)
+        self.btn_view_undone.clicked.connect(self._on_view_undone)
         self.btn_clear.clicked.connect(self.on_clear_cache)
         self.btn_auto.toggled.connect(self.on_toggle_auto_sign)
         self.btn_help.clicked.connect(self.on_help_account)
@@ -807,10 +1279,12 @@ class MainWindow(QMainWindow):
 
     def _populate(self, forums):
         self.lw.clear()
+        self._forum_names = set()
         by_name = {}
         for f in forums:
             name = f["name"] if isinstance(f, dict) else f
             by_name[name] = f if isinstance(f, dict) else {"name": name}
+            self._forum_names.add(name)
         order = main.load_order()
         order_index = {n: i for i, n in enumerate(order)}
         # 主键: 信息完整度(有头像 > 有描述 > 其他), 信息完整的整体靠前;
@@ -833,13 +1307,21 @@ class MainWindow(QMainWindow):
                 level=f.get("level", ""),
                 title=f.get("title", ""),
                 thread_delta=f.get("thread_delta"),
+                desc_en=f.get("desc_en", ""),
+                category_en=f.get("category_en", ""),
+                lang=self.lang,
             )
             item.setData(Qt.UserRole, name)
             self.lw.addItem(item)
             self.lw.setItemWidget(item, row)
             row.alt_selected.connect(self._on_alt_select)
             row.context_requested.connect(self._show_row_menu)
+            row.avatar_requested.connect(self._show_avatar_menu)
+            row.check.toggled.connect(lambda *_: self._refresh_check_toggle_btn())
+        self._undone_view = False
+        self._preserved_order = None
         self._refresh_done_hints()
+        self._refresh_check_toggle_btn()
 
     def _on_alt_select(self, row):
         """Alt+点击某吧复选框: 仅勾选该吧, 其余取消。"""
@@ -854,16 +1336,16 @@ class MainWindow(QMainWindow):
         return -1
 
     def _show_row_menu(self, row, pos):
-        """头像右键: 弹出上移/下移/置顶/置底排序菜单。"""
+        """名字区域右键: 弹出上移/下移/置顶/置底排序菜单。"""
         idx = self._row_index(row)
         if idx < 0:
             return
         count = self.lw.count()
         menu = QMenu(self)
-        act_top = menu.addAction("移至最上方")
-        act_up = menu.addAction("向上一行")
-        act_down = menu.addAction("向下一行")
-        act_bottom = menu.addAction("移至最下方")
+        act_top = menu.addAction(self.t("menu_top"))
+        act_up = menu.addAction(self.t("menu_up"))
+        act_down = menu.addAction(self.t("menu_down"))
+        act_bottom = menu.addAction(self.t("menu_bottom"))
         act_top.setEnabled(idx > 0)
         act_up.setEnabled(idx > 0)
         act_down.setEnabled(idx < count - 1)
@@ -877,6 +1359,59 @@ class MainWindow(QMainWindow):
             self._move_row_to(row, "down")
         elif chosen is act_bottom:
             self._move_row_to(row, "bottom")
+
+    def _show_avatar_menu(self, row, pos):
+        """头像区域右键: 重新联网获取头像, 或本地选图上传。"""
+        if self._row_index(row) < 0:
+            return
+        menu = QMenu(self)
+        act_refresh = menu.addAction(self.t("avatar_refresh"))
+        act_local = menu.addAction(self.t("avatar_local"))
+        chosen = menu.exec(pos)
+        if chosen is act_refresh:
+            self._refresh_avatar(row)
+        elif chosen is act_local:
+            self._pick_local_avatar(row)
+
+    def _refresh_avatar(self, row):
+        """优先联网按 fpic 强制重下头像; 取不到/失败则回退本地选图。"""
+        sess = self.sess
+        if sess is None and self.cfg:
+            try:
+                sess = main.build_session(self.cfg)
+            except Exception:
+                sess = None
+        path = None
+        if sess is not None:
+            path = main.ensure_avatar(sess, row.name, force=True)
+        if path:
+            row.set_avatar(path)
+            row.avatar_path = path
+            self._append_log(self.t("avatar_refresh_ok", row.name))
+        else:
+            self._append_log(self.t("avatar_refresh_fail", row.name), "warn")
+            self._pick_local_avatar(row)
+
+    def _pick_local_avatar(self, row):
+        """从本地选择图片, 落盘进头像永久缓存并刷新显示。"""
+        picked, _ = QFileDialog.getOpenFileName(
+            self, self.t("avatar_pick_title"), "",
+            "Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)")
+        if not picked:
+            return
+        try:
+            with open(picked, "rb") as f:
+                body = f.read()
+        except Exception:
+            self._append_log(self.t("avatar_read_fail", row.name), "error")
+            return
+        saved = main.save_local_avatar(row.name, body)
+        if saved:
+            row.set_avatar(saved)
+            row.avatar_path = saved
+            self._append_log(self.t("avatar_local_ok", row.name))
+        else:
+            self._append_log(self.t("avatar_read_fail", row.name), "error")
 
     def _move_row_to(self, row, mode: str):
         """把指定行移动到目标位置: 走模型 moveRow 整体迁移 item 及其卡片控件,
@@ -909,6 +1444,67 @@ class MainWindow(QMainWindow):
             if row:
                 row.check.setChecked(checked)
 
+    def _refresh_check_toggle_btn(self):
+        """按当前勾选比例刷新切换按钮: 无选中->显示全选, 全选中->显示全不选,
+        部分选中保持原取向。"""
+        total = self.lw.count()
+        checked = 0
+        for i in range(total):
+            row = self.lw.itemWidget(self.lw.item(i))
+            if row and row.check.isChecked():
+                checked += 1
+        if total and checked == 0:
+            self._toggle_mode = "check"
+        elif total and checked == total:
+            self._toggle_mode = "uncheck"
+        self.btn_toggle_check.setText(
+            self.t("check_all") if self._toggle_mode == "check"
+            else self.t("uncheck_all"))
+
+    def _on_toggle_check(self):
+        """全选 / 全不选交替切换。"""
+        self._set_all(self._toggle_mode != "uncheck")
+
+    def _reorder_by_names(self, order_names):
+        """按给定吧名顺序重排行(仅模型移动, 不拆控件, 不写盘)。"""
+        name_to_item = {}
+        for i in range(self.lw.count()):
+            it = self.lw.item(i)
+            name_to_item[it.data(Qt.UserRole)] = it
+        model = self.lw.model()
+        for new_pos, name in enumerate(order_names):
+            item = name_to_item.get(name)
+            if item is None:
+                continue
+            cur = self.lw.row(item)
+            if cur == new_pos:
+                continue
+            dst = new_pos if new_pos < cur else new_pos + 1
+            model.moveRow(QModelIndex(), cur, QModelIndex(), dst)
+
+    def _on_view_undone(self):
+        """临时把未签到贴吧置顶(仅本次运行内存排序, 不写入用户自定顺序,
+        重启后消失); 再次点击恢复原序。"""
+        if self._undone_view:
+            if self._preserved_order:
+                self._reorder_by_names(self._preserved_order)
+            self._undone_view = False
+            return
+        total = self.lw.count()
+        if total == 0:
+            return
+        if not self.cache:
+            self.cache = main.load_cache()
+        self._preserved_order = [self.lw.item(i).data(Qt.UserRole)
+                                 for i in range(total)]
+        undone, done = [], []
+        for i in range(total):
+            item = self.lw.item(i)
+            name = item.data(Qt.UserRole)
+            (done if main.is_done_today(self.cache, name) else undone).append(name)
+        self._reorder_by_names(undone + done)
+        self._undone_view = True
+
     def _checked_targets(self):
         out = []
         for i in range(self.lw.count()):
@@ -924,6 +1520,8 @@ class MainWindow(QMainWindow):
         return out
 
     def _save_order(self):
+        if self._undone_view:
+            return  # 未签置顶为内存临时视图, 不写入用户自定排序
         order = []
         for i in range(self.lw.count()):
             order.append(self.lw.item(i).data(Qt.UserRole))
@@ -943,36 +1541,92 @@ class MainWindow(QMainWindow):
     def _escape_html(s: str) -> str:
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    @classmethod
-    def _highlight_levels(cls, text: str) -> str:
-        """把行内 Lv.X 按四档配色包成彩色 span; 返回 HTML。"""
-        out, last = [], 0
-        for m in re.finditer(r"Lv\.(\d+)", text):
-            out.append(cls._escape_html(text[last:m.start()]))
-            seg = "Lv.%s" % m.group(1)
-            c = main.level_color(m.group(1))
-            if c:
-                out.append('<span style="color:%s">%s</span>' % (c, cls._escape_html(seg)))
-            else:
-                out.append(cls._escape_html(seg))
-            last = m.end()
-        out.append(cls._escape_html(text[last:]))
-        return "".join(out)
+    def _name_color(self, name: str) -> str:
+        """吧名配色: 今日已签到绿, 未签到白。"""
+        try:
+            done = main.is_done_today(self.cache, name)
+        except Exception:
+            done = False
+        return "#4caf50" if done else "#ffffff"
 
-    def _append_log(self, text, level="normal"):
-        color = {"error": "#ff5252", "warn": "#ffb74d", "white": "#ffffff"}.get(level)
+    def _render_log_html(self, text: str, count_color: str = "#ffffff") -> str:
+        """日志行 HTML: 正文白; 吧名按签到状态(已签绿/未签白); 经验段整体白;
+        Lv 等级与称号同等级色; 其余数字用 count_color。"""
+        names = sorted((n for n in self._forum_names if n), key=len, reverse=True)
+        stash = []
+
+        def keep(frag: str) -> str:
+            stash.append(frag)
+            return "\x00%s\x00" % chr(ord("a") + len(stash) - 1)
+
+        # 1) 方括号整段视为吧名, 按签到状态上色
+        def _bracket(m):
+            c = self._name_color(m.group(1))
+            return keep('<span style="color:%s">%s</span>'
+                        % (c, self._escape_html(m.group(0))))
+        s = re.sub(r"\[([^\[\]]+)\]", _bracket, text)
+
+        # 2) 已知吧名(顿号分隔列表)按状态上色, 最长优先避免短名误伤
+        for n in names:
+            c = self._name_color(n)
+            s = s.replace(n, keep('<span style="color:%s">%s</span>'
+                                  % (c, self._escape_html(n))))
+
+        # 3) 经验进度 a/b 整体标白(含斜杠)
+        def _exp(m):
+            return keep('<span style="color:#ffffff">%s</span>'
+                        % self._escape_html(m.group(0)))
+        s = re.sub(r"\d+/\d+", _exp, s)
+
+        # 4) Lv.X 及紧随其后的称号(· 后一段)用同一等级色
+        def _lv(m):
+            c = main.level_color(m.group(1))
+            seg = self._escape_html(m.group(0))
+            if c:
+                return keep('<span style="color:%s">%s</span>' % (c, seg))
+            return keep(seg)
+        s = re.sub(r"Lv\.(\d+)(?:\s*·\s*[^·]+)?", _lv, s)
+
+        # 5) 剩余单数字按 count_color, 其余转义
+        def _plain(seg: str) -> str:
+            parts, last = [], 0
+            for m in re.finditer(r"\d+", seg):
+                parts.append(self._escape_html(seg[last:m.start()]))
+                parts.append('<span style="color:%s">%s</span>' % (count_color, m.group(0)))
+                last = m.end()
+            parts.append(self._escape_html(seg[last:]))
+            return "".join(parts)
+
+        html = _plain(s)
+        for _ in range(3):  # 占位可能嵌套(吧名位于称号段内), 多轮回填直到无残留
+            for i, frag in enumerate(stash):
+                html = html.replace("\x00%s\x00" % chr(ord("a") + i), frag)
+        return '<span style="color:#ffffff">%s</span>' % html
+
+    def _append_log(self, text, level="normal", count_color="#ffffff"):
+        if text == SEP_LINE:
+            level = "white"
         cursor = self.log_view.textCursor()
         cursor.movePosition(QTextCursor.End)
-        if color:
+        if level == "error":
             fmt = QTextCharFormat()
-            fmt.setForeground(QColor(color))
+            fmt.setForeground(QColor("#ff5252"))
+            cursor.insertText(text + "\n", fmt)
+        elif level == "white":
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor("#ffb74d"))
             cursor.insertText(text + "\n", fmt)
         else:
-            html = self._highlight_levels(text)
-            if "<span" in html:
-                cursor.insertHtml(html + "<br>")
-            else:
-                cursor.insertText(text + "\n")
+            # normal / warn 均走富文本: 正文白色, 吧名/等级/经验/数字分段上色
+            cursor.insertHtml(self._render_log_html(text, count_color) + "<br>")
+        self.log_view.setTextCursor(cursor)
+        self.log_view.ensureCursorVisible()
+
+    def _append_html(self, html: str):
+        """直接插入已构造好的富文本(不再经过正则重绘)。"""
+        cursor = self.log_view.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        cursor.insertHtml(html + "<br>")
         self.log_view.setTextCursor(cursor)
         self.log_view.ensureCursorVisible()
 
@@ -983,7 +1637,7 @@ class MainWindow(QMainWindow):
             return
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("清理缓存")
+        dlg.setWindowTitle(self.t("clear_title"))
         dlg.setMinimumWidth(460)
         lay = QVBoxLayout(dlg)
         lay.setSpacing(12)
@@ -993,37 +1647,28 @@ class MainWindow(QMainWindow):
         icon = QLabel()
         icon.setPixmap(self.style().standardIcon(
             QStyle.SP_MessageBoxWarning).pixmap(32, 32))
-        text = QLabel(
-            "本次清理将删除以下本地缓存：\n"
-            "· 本地头像文件与头像映射；\n"
-            "· 各吧元信息缓存（会员数、帖子数、分类、头像链接等）；\n"
-            "· 关注清单离线快照。\n\n"
-            "以下内容会保留，不会被删除：\n"
-            "· 账户登录凭据；\n"
-            "· 自定义描述、拖拽排序、当日签到记录。\n\n"
-            "清理后程序将自动退出，下次启动需重新联网加载。"
-        )
+        text = QLabel(self.t("clear_body"))
         text.setWordWrap(True)
         head.addWidget(icon)
         head.addWidget(text, 1)
         lay.addLayout(head)
 
-        warn = QLabel("「全部删除」将清空本机所有数据（含账户凭据、描述、排序、缓存），不可恢复。")
+        warn = QLabel(self.t("clear_warn"))
         warn.setWordWrap(True)
         warn.setStyleSheet("color: #ff6b6b;")
         lay.addWidget(warn)
 
         row = QHBoxLayout()
         row.setSpacing(8)
-        btn_wipe = QPushButton("全部删除")
+        btn_wipe = QPushButton(self.t("wipe"))
         btn_wipe.setObjectName("btn_wipe")
         btn_wipe.setStyleSheet(
             "#btn_wipe { color: #ff6b6b; border: 1px solid #ff6b6b;"
             " border-radius: 6px; padding: 6px 12px; }"
             "#btn_wipe:hover { background: #3a2226; }"
         )
-        btn_yes = QPushButton("确认")
-        btn_no = QPushButton("取消")
+        btn_yes = QPushButton(self.t("confirm"))
+        btn_no = QPushButton(self.t("cancel"))
         row.addWidget(btn_wipe, 1)
         row.addWidget(btn_yes, 1)
         row.addWidget(btn_no, 1)
@@ -1041,17 +1686,11 @@ class MainWindow(QMainWindow):
     def _confirm_wipe_all(self, parent: QDialog):
         """全部删除二次警告框: 确认则标记清空全部本地数据并退出。"""
         box = QMessageBox(self)
-        box.setWindowTitle("全部删除")
-        box.setText(
-            "将删除本机全部数据，且不可恢复：\n"
-            "· 账户登录凭据与已保存的全部账户；\n"
-            "· 各吧缓存、自定义描述、拖拽排序、当日签到记录；\n"
-            "· 头像、头像映射与离线快照。\n\n"
-            "确认全部删除并退出？"
-        )
+        box.setWindowTitle(self.t("wipe_title"))
+        box.setText(self.t("wipe_body"))
         box.setIcon(QMessageBox.Warning)
-        btn_yes = box.addButton("确认全部删除", QMessageBox.DestructiveRole)
-        btn_no = box.addButton("取消", QMessageBox.RejectRole)
+        btn_yes = box.addButton(self.t("wipe_yes"), QMessageBox.DestructiveRole)
+        btn_no = box.addButton(self.t("cancel"), QMessageBox.RejectRole)
         box.setDefaultButton(btn_no)
         btns = box.findChild(QDialogButtonBox)
         if btns is not None and btns.layout() is not None:
@@ -1064,37 +1703,12 @@ class MainWindow(QMainWindow):
 
     def on_help_account(self):
         """弹出切换账户操作指引。"""
-        text = (
-            "一、管理账户（添加 / 重新导入 / 删除）\n"
-            "点 A 板块的「管理账户」：可添加新账户、重新导入所选账户、删除所选账户，最多同时保存 %d 个。\n"
-            "账户登录态出问题时，选中它点「重新导入…」即可覆盖更新凭据，无需先删除再添加。\n"
-            "方式 A · 浏览器登录导入（推荐）：\n"
-            "1. 在管理账户对话框点「添加新账户…」（或「重新导入…」）→「浏览器登录导入…」；\n"
-            "2. 在弹出的独立页面里登录你的贴吧账号；\n"
-            "3. 登录成功后点「读取并导入」，程序自动读取 BDUSS/STOKEN 回填，再点「校验并添加 / 覆盖」。\n\n"
-            "方式 B · 手动粘贴 Cookie：\n"
-            "1. 在电脑浏览器（Chrome / Edge）打开并登录 https://tieba.baidu.com ；\n"
-            "2. 按 F12 →「网络（Network）」面板刷新页面，任选一条发往 tieba.baidu.com 的请求，在请求头 Cookie 中找到；\n"
-            "3. 复制 BDUSS 与 STOKEN 两项的值，粘贴到添加账户表单。\n\n"
-            "二、切换账户\n"
-            "1. 点 A 板块的「切换账户」；\n"
-            "2. 下拉选择要使用的账户，点「切换」；程序校验该账户登录态，成功后重建会话并刷新列表；\n"
-            "3. 校验失败会弹窗提示且不切换，需重新登录或提取 Cookie。\n\n"
-            "三、勾选贴吧\n"
-            "· 默认勾选全部关注吧，取消勾选即本次排除；\n"
-            "· 按住 Alt 点击某吧的复选框，可只选定该吧（其余自动取消勾选）。\n\n"
-            "四、说明\n"
-            "· 内嵌浏览器为独立临时环境，不读取也不共享你本机浏览器的 Cookie；\n"
-            "· 头像、描述等信息永久缓存到本机以加快加载；缺少信息的吧会在缓存加载后后台补取；\n"
-            "· 各账户的元信息、清单快照、自定义描述、排序、当日签到记录分别保存，互不串号；头像全局共享；\n"
-            "· Cookie 等同于账号登录凭证，仅保存在本机 config.json，请勿截图、外发或提交到远端仓库。"
-            % main.MAX_ACCOUNTS
-        )
+        text = self.t("help_body", main.MAX_ACCOUNTS)
         box = QMessageBox(self)
-        box.setWindowTitle("如何切换账户")
+        box.setWindowTitle(self.t("help_title"))
         box.setText(text)
         box.setIcon(QMessageBox.Information)
-        box.addButton("知道了", QMessageBox.AcceptRole)
+        box.addButton(self.t("help_ok"), QMessageBox.AcceptRole)
         btns = box.findChild(QDialogButtonBox)
         if btns is not None and btns.layout() is not None:
             btns.layout().setAlignment(Qt.AlignCenter)
@@ -1103,16 +1717,16 @@ class MainWindow(QMainWindow):
     def _verify_credentials(self, bduss: str, stoken: str, cookies: dict = None):
         """校验凭据登录态; 返回 (ok, 提示)。"""
         if not bduss:
-            return False, "BDUSS 为空。"
+            return False, self.t("verify_empty")
         try:
             sess = main.build_session({"BDUSS": bduss, "STOKEN": stoken, "cookies": cookies or {}})
             resp = sess.get(main.TBS_URL, timeout=10)
             data = resp.json()
             if int(data.get("is_login", 0)) != 1:
-                return False, "登录态失效：BDUSS/STOKEN 可能已过期，请重新提取。"
-            return True, "校验通过。"
+                return False, self.t("verify_expired")
+            return True, self.t("verify_ok")
         except Exception as e:
-            return False, "校验异常：%s" % e
+            return False, self.t("verify_err", e)
 
     def _add_account_dialog(self, prefill_label: str = ""):
         """录入账户凭据; 校验通过返回 (bduss, stoken, label, cookies), 否则 None。
@@ -1120,18 +1734,18 @@ class MainWindow(QMainWindow):
         prefill_label: 重新导入时带回的原备注名。
         """
         dlg = QDialog(self)
-        dlg.setWindowTitle("账户凭据导入")
+        dlg.setWindowTitle(self.t("import_title"))
         form = QFormLayout(dlg)
-        ed_label = QLineEdit(); ed_label.setPlaceholderText("备注名（可空）")
+        ed_label = QLineEdit(); ed_label.setPlaceholderText(self.t("label_ph"))
         if prefill_label:
             ed_label.setText(prefill_label)
-        ed_bduss = QLineEdit(); ed_bduss.setPlaceholderText("粘贴 BDUSS")
-        ed_stoken = QLineEdit(); ed_stoken.setPlaceholderText("粘贴 STOKEN（可空）")
-        form.addRow("备注", ed_label)
+        ed_bduss = QLineEdit(); ed_bduss.setPlaceholderText(self.t("bduss_ph"))
+        ed_stoken = QLineEdit(); ed_stoken.setPlaceholderText(self.t("stoken_ph"))
+        form.addRow(self.t("label_row"), ed_label)
         form.addRow("BDUSS", ed_bduss)
         form.addRow("STOKEN", ed_stoken)
 
-        btn_import = QPushButton("浏览器登录导入…")
+        btn_import = QPushButton(self.t("import_btn"))
         form.addRow("", btn_import)
 
         captured_cookies = {}
@@ -1139,9 +1753,9 @@ class MainWindow(QMainWindow):
         def _open_import():
             nonlocal captured_cookies
             try:
-                dlg_web = LoginImportDialog(dlg)
+                dlg_web = LoginImportDialog(dlg, lang=self.lang)
             except Exception as e:
-                self._show_message("提示", "内嵌浏览器不可用：%s" % e, QMessageBox.Warning)
+                self._show_message(self.t("tip"), self.t("import_unavailable", e), QMessageBox.Warning)
                 return
 
             def _on_captured(bd, st, ck):
@@ -1154,8 +1768,8 @@ class MainWindow(QMainWindow):
         btn_import.clicked.connect(_open_import)
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.button(QDialogButtonBox.Ok).setText("校验并覆盖" if prefill_label else "校验并添加")
-        btns.button(QDialogButtonBox.Cancel).setText("取消")
+        btns.button(QDialogButtonBox.Ok).setText(self.t("ok_overwrite") if prefill_label else self.t("ok_add"))
+        btns.button(QDialogButtonBox.Cancel).setText(self.t("cancel"))
         form.addRow(btns)
         btns.accepted.connect(dlg.accept)
         btns.rejected.connect(dlg.reject)
@@ -1166,7 +1780,7 @@ class MainWindow(QMainWindow):
         label = ed_label.text().strip()
         ok, msg = self._verify_credentials(bduss, stoken, captured_cookies)
         if not ok:
-            self._show_message("提示", msg, QMessageBox.Warning)
+            self._show_message(self.t("tip"), msg, QMessageBox.Warning)
             return None
         return bduss, stoken, label, captured_cookies
 
@@ -1180,9 +1794,9 @@ class MainWindow(QMainWindow):
         self._quit_clicks = 0
         self._apply_quit_style()
         self.lw.clear()
-        self._append_log("==========", "white")
+        self._append_log(SEP_LINE, "white")
         self._load_snapshot_then_refresh()
-        self._append_log("已切换到账户：%s" % self.cfg.get("account_label", ""))
+        self._append_log(self.t("log_switched", self.cfg.get("account_label", "")))
 
     def on_manage_account(self):
         """管理账户: 添加新账户、删除账户, 上限 MAX_ACCOUNTS。"""
@@ -1192,13 +1806,13 @@ class MainWindow(QMainWindow):
             return
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("管理账户")
+        dlg.setWindowTitle(self.t("manage_title"))
         lay = QVBoxLayout(dlg)
-        lay.addWidget(QLabel("已保存的账户（最多 %d 个）：双击「名称」可自定义改名。" % main.MAX_ACCOUNTS))
+        lay.addWidget(QLabel(self.t("manage_hint", main.MAX_ACCOUNTS)))
 
         tree = QTreeWidget()
         tree.setColumnCount(2)
-        tree.setHeaderLabels(["序号", "名称"])
+        tree.setHeaderLabels([self.t("col_index"), self.t("col_name")])
         tree.setRootIsDecorated(False)
         tree.setUniformRowHeights(True)
         tree.setEditTriggers(QTreeWidget.NoEditTriggers)
@@ -1207,9 +1821,9 @@ class MainWindow(QMainWindow):
         lay.addWidget(tree, 1)
 
         rowbtns = QHBoxLayout()
-        btn_add = QPushButton("添加新账户…")
-        btn_reimport = QPushButton("重新导入…")
-        btn_del = QPushButton("删除所选")
+        btn_add = QPushButton(self.t("add"))
+        btn_reimport = QPushButton(self.t("reimport"))
+        btn_del = QPushButton(self.t("del"))
         rowbtns.addWidget(btn_add)
         rowbtns.addWidget(btn_reimport)
         rowbtns.addWidget(btn_del)
@@ -1217,22 +1831,22 @@ class MainWindow(QMainWindow):
         lay.addLayout(rowbtns)
 
         btns = QDialogButtonBox(QDialogButtonBox.Close)
-        btns.button(QDialogButtonBox.Close).setText("关闭")
+        btns.button(QDialogButtonBox.Close).setText(self.t("close"))
         lay.addWidget(btns)
 
         def _display_name(a):
             # 与切换账户下拉一致: 名称（6位标识码）
-            return "%s（%s）" % (a.get("label") or "未命名", a.get("id", "")[:6])
+            return "%s（%s）" % (a.get("label") or self.t("unnamed"), a.get("id", "")[:6])
 
         def _reload():
             accounts, current, _ = main.load_accounts()
             tree.clear()
             for idx, a in enumerate(accounts):
                 item = QTreeWidgetItem()
-                item.setText(0, "账户%d" % (idx + 1))
+                item.setText(0, self.t("account_n", idx + 1))
                 name = _display_name(a)
                 if a.get("id") == current:
-                    name += "  · 当前"
+                    name += self.t("cur_mark")
                 item.setText(1, name)
                 item.setData(1, Qt.UserRole, a.get("id"))
                 tree.addTopLevelItem(item)
@@ -1245,7 +1859,7 @@ class MainWindow(QMainWindow):
             if acc is None:
                 return
             edit = _RenameEdit(acc.get("label", ""))
-            edit.setPlaceholderText("自定义名称")
+            edit.setPlaceholderText(self.t("placeholder_custom"))
 
             def _commit():
                 main.rename_account(aid, edit.text())
@@ -1267,7 +1881,7 @@ class MainWindow(QMainWindow):
         def _add():
             accounts, _, _ = main.load_accounts()
             if len(accounts) >= main.MAX_ACCOUNTS:
-                self._show_message("提示", "最多同时保存 %d 个账户，请先删除一个。" % main.MAX_ACCOUNTS,
+                self._show_message(self.t("tip"), self.t("max_acc", main.MAX_ACCOUNTS),
                                    QMessageBox.Warning)
                 return
             res = self._add_account_dialog()
@@ -1280,7 +1894,7 @@ class MainWindow(QMainWindow):
         def _reimport():
             item = tree.currentItem()
             if not item:
-                self._show_message("提示", "请先选择要重新导入的账户。", QMessageBox.Warning)
+                self._show_message(self.t("tip"), self.t("select_reimport"), QMessageBox.Warning)
                 return
             aid = item.data(1, Qt.UserRole)
             accounts, current, _ = main.load_accounts()
@@ -1291,33 +1905,34 @@ class MainWindow(QMainWindow):
             if not res:
                 return
             bduss, stoken, label, cookies = res
-            ok, _, msg = main.reimport_account(aid, bduss, stoken, label, cookies)
+            ok, _, code, arg = main.reimport_account(aid, bduss, stoken, label, cookies)
             if not ok:
-                self._show_message("提示", msg, QMessageBox.Warning)
+                msg = self.t(code, arg) if arg else self.t(code)
+                self._show_message(self.t("tip"), msg, QMessageBox.Warning)
                 return
             _reload()
             if aid == current:
                 self._apply_account()
-            self._show_message("提示", msg, QMessageBox.Information)
+            self._show_message(self.t("tip"), self.t("reimport_ok"), QMessageBox.Information)
 
         def _del():
             item = tree.currentItem()
             if not item:
-                self._show_message("提示", "请先选择要删除的账户。", QMessageBox.Warning)
+                self._show_message(self.t("tip"), self.t("select_del"), QMessageBox.Warning)
                 return
             aid = item.data(1, Qt.UserRole)
             accounts, current, _ = main.load_accounts()
             if len(accounts) <= 1:
-                self._show_message("提示", "至少保留一个账户，无法删除。", QMessageBox.Warning)
+                self._show_message(self.t("tip"), self.t("keep_one"), QMessageBox.Warning)
                 return
             acc = next((a for a in accounts if a.get("id") == aid), None)
-            name = (acc.get("label") or "未命名") if acc else "该账户"
+            name = (acc.get("label") or self.t("unnamed")) if acc else self.t("unnamed")
             box = QMessageBox(self)
-            box.setWindowTitle("删除账户")
-            box.setText("确定删除账户「%s」？\n其本地缓存（清单/元信息/排序/描述/当日签到）将一并清除。" % name)
+            box.setWindowTitle(self.t("del_title"))
+            box.setText(self.t("del_body", name))
             box.setIcon(QMessageBox.Warning)
-            btn_yes = box.addButton("删除", QMessageBox.DestructiveRole)
-            btn_no = box.addButton("取消", QMessageBox.RejectRole)
+            btn_yes = box.addButton(self.t("del_yes"), QMessageBox.DestructiveRole)
+            btn_no = box.addButton(self.t("cancel"), QMessageBox.RejectRole)
             box.setDefaultButton(btn_no)
             btns_box = box.findChild(QDialogButtonBox)
             if btns_box is not None and btns_box.layout() is not None:
@@ -1346,21 +1961,21 @@ class MainWindow(QMainWindow):
 
         accounts, current, _ = main.load_accounts()
         dlg = QDialog(self)
-        dlg.setWindowTitle("切换账户")
+        dlg.setWindowTitle(self.t("switch_title"))
         lay = QVBoxLayout(dlg)
         combo = QComboBox()
         for a in accounts:
-            combo.addItem("%s（%s）" % (a.get("label") or "未命名", a.get("id", "")[:6]), a.get("id"))
+            combo.addItem("%s（%s）" % (a.get("label") or self.t("unnamed"), a.get("id", "")[:6]), a.get("id"))
         for i in range(combo.count()):
             if combo.itemData(i) == current:
                 combo.setCurrentIndex(i)
                 break
-        lay.addWidget(QLabel("选择要切换的账户："))
+        lay.addWidget(QLabel(self.t("switch_prompt")))
         lay.addWidget(combo)
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.button(QDialogButtonBox.Ok).setText("切换")
-        btns.button(QDialogButtonBox.Cancel).setText("取消")
+        btns.button(QDialogButtonBox.Ok).setText(self.t("switch_ok"))
+        btns.button(QDialogButtonBox.Cancel).setText(self.t("cancel"))
         lay.addWidget(btns)
 
         btns.accepted.connect(dlg.accept)
@@ -1370,7 +1985,7 @@ class MainWindow(QMainWindow):
 
         aid = combo.currentData()
         if not aid:
-            self._show_message("提示", "没有可切换的账户，请先添加。", QMessageBox.Warning)
+            self._show_message(self.t("tip"), self.t("no_account"), QMessageBox.Warning)
             return
         accounts, _, _ = main.load_accounts()
         acc = next((a for a in accounts if a.get("id") == aid), None)
@@ -1378,7 +1993,7 @@ class MainWindow(QMainWindow):
             return
         ok, msg = self._verify_credentials(acc.get("BDUSS", ""), acc.get("STOKEN", ""))
         if not ok:
-            self._show_message("提示", "该账户登录态失效：%s" % msg, QMessageBox.Warning)
+            self._show_message(self.t("tip"), msg, QMessageBox.Warning)
             return
         main.save_accounts(accounts, aid)
         self._apply_account()
@@ -1387,18 +2002,18 @@ class MainWindow(QMainWindow):
         """退出按钮样式: 未完成签到为浅色(三击退出), 有成功签到后为白色(单击退出)。"""
         if self._has_success:
             self.btn_quit.setStyleSheet("color: #f0f0f0;")
-            self.btn_quit.setText("退出程序")
+            self.btn_quit.setText(self.t("quit"))
         else:
             self.btn_quit.setStyleSheet("color: #7d828c;")
-            self.btn_quit.setText("退出程序")
+            self.btn_quit.setText(self.t("quit"))
 
     def on_restart(self):
         """重启程序: 拉起新进程后退出当前; 签到/拉取进行中不允许重启。"""
         if self.sign_worker and self.sign_worker.isRunning():
-            self._show_message("提示", "正在签到中，请等待签到结束后再重启。")
+            self._show_message(self.t("tip"), self.t("restart_busy_sign"))
             return
         if self.fetch_worker and self.fetch_worker.isRunning():
-            self._show_message("提示", "正在获取贴吧信息，请稍候再重启。")
+            self._show_message(self.t("tip"), self.t("restart_busy_fetch"))
             return
         if getattr(sys, "frozen", False):
             prog, args = sys.executable, sys.argv[1:]
@@ -1415,9 +2030,9 @@ class MainWindow(QMainWindow):
         self._quit_clicks += 1
         left = 3 - self._quit_clicks
         if left > 0:
-            self.btn_quit.setText("退出程序（再点 %d 次）" % left)
-            self.lbl_status.setText("再点击 %d 次退出程序。" % left)
-            self._append_log("退出需再点击 %d 次。" % left)
+            self.btn_quit.setText(self.t("quit_confirm", left))
+            self.lbl_status.setText(self.t("status_click_exit", left))
+            self._append_log(self.t("log_exit_clicks", left))
         else:
             QApplication.quit()
 
@@ -1427,7 +2042,7 @@ class MainWindow(QMainWindow):
         box.setWindowTitle(title)
         box.setText(text)
         box.setIcon(icon)
-        box.addButton("确定", QMessageBox.AcceptRole)
+        box.addButton(self.t("msg_ok"), QMessageBox.AcceptRole)
         btns = box.findChild(QDialogButtonBox)
         if btns is not None and btns.layout() is not None:
             btns.layout().setAlignment(Qt.AlignCenter)
@@ -1438,66 +2053,64 @@ class MainWindow(QMainWindow):
         snapshot = main.load_list_snapshot()
         if snapshot:
             self._populate(snapshot)
-            self.lbl_status.setText("已从本地缓存加载 %d 个贴吧。" % len(snapshot))
-            self._append_log("已从本地缓存加载 %d 个贴吧，正在后台刷新…" % len(snapshot))
+            self.lbl_status.setText(self.t("log_snapshot", len(snapshot)))
+            self._append_log(self.t("log_snapshot2", len(snapshot)), count_color="#ffb74d")
         self.on_refresh()
 
     # ---------- 刷新列表 ----------
     def on_refresh(self):
         if self.fetch_worker and self.fetch_worker.isRunning():
-            self.lbl_status.setText("正在刷新中，请稍候…")
-            self._append_log("正在刷新列表，请稍候…")
+            self.lbl_status.setText(self.t("refresh_busy"))
+            self._append_log(self.t("log_refreshing"))
             return
         self.btn_refresh.setEnabled(False)
-        self.btn_refresh.setText("刷新中…")
-        self.lbl_status.setText("正在拉取关注列表…")
-        self._append_log("开始刷新列表，正在联网获取…")
-        self._append_log("关注的贴吧越多加载速度可能越慢哦……", "warn")
-        self.fetch_worker = FetchWorker()
+        self.btn_refresh.setText(self.t("refreshing"))
+        self.lbl_status.setText(self.t("fetching_list"))
+        self._append_log(SEP_LINE, "white")
+        self._append_log(self.t("log_refresh_start"))
+        self._append_log(self.t("log_slow"), "warn")
+        self.fetch_worker = FetchWorker(lang=self.lang)
         self.fetch_worker.forums_ready.connect(self._on_forums)
         self.fetch_worker.failed.connect(self._on_fetch_failed)
         self.fetch_worker.start()
 
     def _on_forums(self, payload):
         self.btn_refresh.setEnabled(True)
-        self.btn_refresh.setText("获取贴吧信息")
+        self.btn_refresh.setText(self.t("refresh_btn"))
         if not isinstance(payload, dict):
-            self.lbl_status.setText("拉取失败")
-            self._append_log("错误：刷新返回数据格式异常，请重试。", "error")
+            self.lbl_status.setText(self.t("fetch_failed_status"))
+            self._append_log(self.t("log_format_err"), "error")
             return
         forums = payload.get("forums", [])
-        missing_desc = payload.get("missing_desc", [])
-        missing_avatar = payload.get("missing_avatar", [])
+        missing_info = payload.get("missing_info", [])
         deltas = main.update_thread_counts(forums)
         for f in forums:
             if isinstance(f, dict):
                 f["thread_delta"] = deltas.get(f.get("name"))
         self._populate(forums)
-        self.lbl_status.setText("共 %d 个关注贴吧。" % len(forums))
-        self._append_log("拉取到关注贴吧 %d 个。" % len(forums))
-        if missing_desc:
-            self._append_log("缺少描述、已尝试补取仍未获取：%s" % "、".join(missing_desc), "warn")
-        if missing_avatar:
-            self._append_log("缺少头像、已尝试补取仍未获取：%s" % "、".join(missing_avatar), "warn")
+        self.lbl_status.setText(self.t("log_fetched", len(forums)))
+        self._append_log(self.t("log_fetched2", len(forums)), count_color="#ffb74d")
+        if missing_info:
+            self._append_log(self.t("log_missing_info", self.t("join_sep").join(missing_info)), "warn")
 
     def _on_fetch_failed(self, msg):
         self.btn_refresh.setEnabled(True)
-        self.btn_refresh.setText("获取贴吧信息")
-        self.lbl_status.setText("拉取失败")
-        self._append_log("错误：" + msg, "error")
-        self._show_message("提示", msg, QMessageBox.Warning)
+        self.btn_refresh.setText(self.t("refresh_btn"))
+        self.lbl_status.setText(self.t("fetch_failed_status"))
+        self._append_log(self.t("log_fetch_failed", msg), "error")
+        self._show_message(self.t("tip"), msg, QMessageBox.Warning)
 
     # ---------- 自动签到 ----------
     def _refresh_auto_btn_text(self):
-        self.btn_auto.setText("自动签到：%s" % ("开" if self.btn_auto.isChecked() else "关"))
+        self.btn_auto.setText(self.t("auto_on" if self.btn_auto.isChecked() else "auto_off"))
 
     def on_toggle_auto_sign(self, checked):
         main.set_auto_sign(checked)
         self._refresh_auto_btn_text()
         if checked:
-            self._append_log("已开启自动签到：下次启动程序将自动签到。")
+            self._append_log(self.t("log_auto_on"))
         else:
-            self._append_log("已关闭自动签到。")
+            self._append_log(self.t("log_auto_off"))
 
     def _maybe_auto_sign(self):
         """启动后按开关自动触发一次签到; 列表仍在刷新则稍后重试。"""
@@ -1517,10 +2130,10 @@ class MainWindow(QMainWindow):
         """自动签到结束后的 6 秒倒计时警告框: 点「取消」留下, 超时未点则退出。"""
         self._auto_run = False
         box = QMessageBox(self)
-        box.setWindowTitle("签到完成")
+        box.setWindowTitle(self.t("auto_exit_title"))
         box.setIcon(QMessageBox.Warning)
         remain = 6
-        btn_cancel = box.addButton("取消", QMessageBox.AcceptRole)
+        btn_cancel = box.addButton(self.t("cancel"), QMessageBox.AcceptRole)
         box.setDefaultButton(btn_cancel)
 
         state = {"remain": remain}
@@ -1538,11 +2151,9 @@ class MainWindow(QMainWindow):
                 timer.stop()
                 box.reject()  # 关闭对话框以结束 exec
                 return
-            box.setText("自动签到已完成。%d 秒内点击「取消」可留在程序，否则程序将自动退出。"
-                        % state["remain"])
+            box.setText(self.t("auto_exit_text", state["remain"]))
 
-        box.setText("自动签到已完成。%d 秒内点击「取消」可留在程序，否则程序将自动退出。"
-                    % remain)
+        box.setText(self.t("auto_exit_text", remain))
         timer.timeout.connect(_tick)
         timer.start(1000)
         QTimer.singleShot(remain * 1000, _force_quit)
@@ -1563,9 +2174,9 @@ class MainWindow(QMainWindow):
         if not targets:
             self._auto_run = False
             if auto:
-                self._append_log("没有勾选任何贴吧，本次自动签到未执行。")
+                self._append_log(self.t("log_no_forum_auto"))
             else:
-                self._show_message("提示", "没有勾选任何贴吧，请先勾选需要签到的吧。")
+                self._show_message(self.t("tip"), self.t("log_no_forum_manual"))
             return
 
         # 当日已签到的吧直接跳过, 不重复操作
@@ -1573,16 +2184,16 @@ class MainWindow(QMainWindow):
         skipped = [t for t in targets if main.is_done_today(self.cache, t["name"])]
         todo = [t for t in targets if not main.is_done_today(self.cache, t["name"])]
         for t in skipped:
-            self._append_log("[%s] 今日已签到，跳过。" % t["name"])
+            self._append_log(self.t("log_skip", t["name"]))
         if not todo:
-            self._append_log("所选贴吧今日均已签到，无需操作。")
+            self._append_log(self.t("log_all_done"))
             self._has_success = True
             self._apply_quit_style()
             if auto:
                 # 自动签到视为已完成: 弹 6 秒倒计时退出框, 不弹普通提示框
                 self._show_auto_exit_box()
             else:
-                self._show_message("提示", "所选贴吧今日均已签到。")
+                self._show_message(self.t("tip"), self.t("manual_all_done"))
             return
 
         # 未刷新过列表时, 先在本地完成登录校验并取 tbs
@@ -1592,16 +2203,16 @@ class MainWindow(QMainWindow):
             except SystemExit:
                 self._auto_run = False
                 if auto:
-                    self._append_log("自动签到未能开始：未找到配置文件，请先填写凭据。", "error")
+                    self._append_log(self.t("log_no_config_auto"), "error")
                 else:
-                    self._show_message("提示", "未找到 config.json，请先填写凭据。", QMessageBox.Warning)
+                    self._show_message(self.t("tip"), self.t("manual_no_config"), QMessageBox.Warning)
                 return
             if not self.cfg.get("BDUSS"):
                 self._auto_run = False
                 if auto:
-                    self._append_log("自动签到未能开始：BDUSS 为空，请先填入凭据。", "error")
+                    self._append_log(self.t("log_no_bduss_auto"), "error")
                 else:
-                    self._show_message("提示", "BDUSS 为空，请先在 config.json 填入凭据。", QMessageBox.Warning)
+                    self._show_message(self.t("tip"), self.t("manual_no_bduss"), QMessageBox.Warning)
                 return
             self.sess = main.build_session(self.cfg)
             try:
@@ -1610,22 +2221,22 @@ class MainWindow(QMainWindow):
                 if int(data.get("is_login", 0)) != 1:
                     self._auto_run = False
                     if auto:
-                        self._append_log("自动签到未能开始：登录态失效，请重新提取 Cookie。", "error")
+                        self._append_log(self.t("log_expired_auto"), "error")
                     else:
-                        self._show_message("提示", "登录态失效，请重新提取 Cookie。", QMessageBox.Warning)
+                        self._show_message(self.t("tip"), self.t("manual_expired"), QMessageBox.Warning)
                     return
                 self.tbs = data.get("tbs", "")
             except Exception as e:
                 self._auto_run = False
                 if auto:
-                    self._append_log("自动签到未能开始：登录校验异常：%s" % e, "error")
+                    self._append_log(self.t("log_verify_err_auto", e), "error")
                 else:
-                    self._show_message("提示", "登录校验异常：%s" % e, QMessageBox.Warning)
+                    self._show_message(self.t("tip"), self.t("manual_verify_err", e), QMessageBox.Warning)
                 return
 
         self._set_busy(True)
-        self._append_log("开始签到，本次 %d 个贴吧。" % len(todo))
-        self.sign_worker = SignWorker(self.cfg, self.sess, self.tbs, todo)
+        self._append_log(self.t("log_start", len(todo)), count_color="#ffb74d")
+        self.sign_worker = SignWorker(self.cfg, self.sess, self.tbs, todo, lang=self.lang)
         self.sign_worker.log.connect(self._append_log)
         self.sign_worker.progress.connect(lambda p: self.lbl_status.setText(p))
         self.sign_worker.finished_run.connect(self._on_sign_done)
@@ -1634,8 +2245,8 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy):
         self.btn_start.setEnabled(not busy)
         self.btn_refresh.setEnabled(not busy)
-        self.btn_check_all.setEnabled(not busy)
-        self.btn_uncheck_all.setEnabled(not busy)
+        self.btn_view_undone.setEnabled(not busy)
+        self.btn_toggle_check.setEnabled(not busy)
 
     def _on_sign_done(self, stats, failures, risk, results):
         self._set_busy(False)
@@ -1648,17 +2259,26 @@ class MainWindow(QMainWindow):
             if status in ("success", "signed"):
                 main.mark_done(self.cache, kw)
         self._refresh_done_hints()
-        self.lbl_status.setText("签到结束")
-        summary = "签到完成：成功 %d，已签到 %d，失败 %d。" % (
-            stats["success"], stats["signed"], stats["failed"])
-        self._append_log("=" * 30)
-        self._append_log(summary)
+        self.lbl_status.setText(self.t("status_sign_done"))
+        summary = self.t("log_summary", stats["success"], stats["signed"], stats["failed"])
+        self._append_log(SEP_LINE, "white")
+        # 汇总数字: 成功白, 已签到绿, 失败红
+        _s, _a, _f = stats["success"], stats["signed"], stats["failed"]
+        if self.lang == "zh":
+            _rich = ('签到完成：成功 <span style="color:#ffffff">%d</span>，'
+                     '已签到 <span style="color:#4caf50">%d</span>，'
+                     '失败 <span style="color:#ff5252">%d</span>。') % (_s, _a, _f)
+        else:
+            _rich = ('Done: <span style="color:#ffffff">%d</span> signed, '
+                     '<span style="color:#4caf50">%d</span> already, '
+                     '<span style="color:#ff5252">%d</span> failed.') % (_s, _a, _f)
+        self._append_html('<span style="color:#ffffff">%s</span>' % _rich)
         if failures:
-            self._append_log("失败明细：", "warn")
+            self._append_log(self.t("log_fail_detail"), "warn")
             for kw, msg in failures:
                 self._append_log("  - %s: %s" % (kw, msg), "error")
         if risk:
-            summary += "\n本次因风控/验证码中止，未完成全部签到。"
+            summary += "\n" + self.t("risk_summary")
 
         # 自动签到: 弹 6 秒倒计时退出框, 不展示常规汇总按钮框
         if self._auto_run:
@@ -1667,12 +2287,12 @@ class MainWindow(QMainWindow):
             return
 
         box = QMessageBox(self)
-        box.setWindowTitle("签到结束")
+        box.setWindowTitle(self.t("sign_done_title"))
         box.setText(summary)
         box.setIcon(QMessageBox.Warning if (risk or stats["failed"] > 0)
                     else QMessageBox.Information)
-        btn_quit = box.addButton("退出", QMessageBox.DestructiveRole)
-        btn_ok = box.addButton("确定", QMessageBox.AcceptRole)
+        btn_quit = box.addButton(self.t("sign_quit"), QMessageBox.DestructiveRole)
+        btn_ok = box.addButton(self.t("sign_ok"), QMessageBox.AcceptRole)
         box.setDefaultButton(btn_ok)
         box.exec()
         if box.clickedButton() is btn_quit:

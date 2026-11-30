@@ -4,17 +4,35 @@ accounts/
 avatars/
 avatar_cache.json
 
+# ===== 根目录旧版平铺缓存（迁移后已并入 accounts/<id>/）=====
+cache.json
+forum_meta_cache.json
+forum_list_cache.json
+desc_map.json
+forum_order.json
+thread_count_cache.json
+translate_cache.json
+
 # ===== 运行期缓存与日志 =====
 logs/
 __pycache__/
 *.py[cod]
 *.egg-info/
 
+# ===== 本地打包工具与后处理脚本（UPX 二进制不入库）=====
+_tools/
+pack_upx.ps1
+
 # ===== 构建产物 =====
 build/
 dist/
 .pylibs/
+_internal/
+*.exe
 *.spec.bak
+
+# ===== 内部调研笔记（不对外）=====
+回帖发帖功能可行性研究.md
 
 # ===== 虚拟环境 =====
 .venv/

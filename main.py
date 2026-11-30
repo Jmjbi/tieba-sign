@@ -20,6 +20,12 @@ from datetime import datetime
 
 import requests
 
+# 打包时由构建脚本写入固定语言("zh"/"en"); 源码运行或缺省时留空, 回退配置。
+try:
+    from _fixed_lang import FIXED_LANG
+except Exception:
+    FIXED_LANG = ""
+
 # ---------- 路径与基础配置 ----------
 # 打包成 exe 后(frozen), 配置与日志落在 exe 所在目录; 源码运行时落在脚本目录
 if getattr(sys, "frozen", False):
@@ -43,10 +49,6 @@ def set_current_account(acc_id: str) -> None:
     """切换当前账户, 后续缓存读写落到该账户目录。"""
     global _current_account
     _current_account = acc_id or "default"
-
-
-def current_account_id() -> str:
-    return _current_account
 
 
 def _acc_dir() -> str:
@@ -73,6 +75,10 @@ def _desc_path() -> str:
 
 def _order_path() -> str:
     return os.path.join(_acc_dir(), "forum_order.json")
+
+
+def _translate_path() -> str:
+    return os.path.join(_acc_dir(), "translate_cache.json")
 
 # 旧版本把这些缓存平铺在根目录; 首次按账户布局时复制进首个账户目录
 _LEGACY_CACHE_FILES = [
@@ -111,10 +117,6 @@ def mark_cache_pending_clear() -> None:
 def mark_wipe_all() -> None:
     global _pending_wipe
     _pending_wipe = True
-
-
-def is_cache_pending_clear() -> bool:
-    return _pending_clear
 
 
 # ---------- 当日签到缓存(按本地自然日 00:00-24:00, 跨天自动失效) ----------
@@ -242,6 +244,130 @@ def _parse_count(v):
         return None
 
 
+# ---------- 中文 -> 英文 翻译缓存(按账户隔离; 仅 EN 界面使用) ----------
+def load_translate_cache() -> dict:
+    if not os.path.exists(_translate_path()):
+        return {}
+    try:
+        with open(_translate_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_translate_cache(mp: dict) -> None:
+    if _pending_clear:
+        return
+    try:
+        with open(_translate_path(), "w", encoding="utf-8") as f:
+            json.dump(mp, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+# 贴吧常见分类(一级/二级)中英对照; 未命中的分类再走在线翻译
+CATEGORY_ZH_EN = {
+    "搞笑": "Fun", "情感": "Emotional", "社会": "Society", "动漫": "Anime",
+    "游戏": "Games", "体育": "Sports", "汽车": "Cars", "科技": "Tech",
+    "音乐": "Music", "影视": "Film & TV", "文学": "Literature", "时尚": "Fashion",
+    "美食": "Food", "旅游": "Travel", "生活": "Life", "宠物": "Pets",
+    "军事": "Military", "历史": "History", "科学": "Science", "女性": "Women",
+    "青少年": "Youth", "个人记录": "Personal", "次元文化": "ACG",
+    "社会事件及话题": "Social events", "娱乐": "Entertainment", "动漫周边": "Anime merch",
+}
+
+TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
+_translate_session = None
+
+
+def _get_translate_session() -> requests.Session:
+    """翻译用独立会话: 不复用贴吧登录 Cookie。
+
+    代理默认跟随系统环境变量; 如需手动指定可设置环境变量
+    TRANSLATE_PROXY; 代理不可用时 translate_text 会回退中文原文, 不影响主流程。
+    """
+    global _translate_session
+    if _translate_session is None:
+        s = requests.Session()
+        s.trust_env = True
+        proxy = os.environ.get("TRANSLATE_PROXY", "")
+        if proxy:
+            s.proxies = {"http": proxy, "https": proxy}
+        s.headers.update({"User-Agent": HEADERS["User-Agent"]})
+        _translate_session = s
+    return _translate_session
+
+
+def translate_text(text: str, target: str = "en") -> str:
+    """把中文短句译为目标语言; 词典命中优先, 未命中走在线翻译; 失败/为空回退原文。
+
+    target 目前仅 "en"。翻译接口为免密钥公开端点, 供本地自用, 不保证长期稳定。
+    """
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if target != "en":
+        return text
+    cached = CATEGORY_ZH_EN.get(text)
+    if cached:
+        return cached
+    try:
+        sess = _get_translate_session()
+        resp = sess.get(TRANSLATE_URL, params={
+            "client": "gtx", "sl": "zh-CN", "tl": "en", "dt": "t", "q": text,
+        }, timeout=8)
+        data = resp.json()
+        parts = [seg[0] for seg in (data[0] or []) if seg and seg[0]]
+        out = "".join(parts).strip()
+        return out or text
+    except Exception:
+        return text
+
+
+def localize_meta(meta: dict, lang: str, sess=None) -> dict:
+    """按界面语言回填显示用 desc/category。
+
+    - zh: 直接使用原始中文;
+    - en: 分类先查词典再在线翻译, 描述在线翻译; 结果写入 meta["desc_en"]/
+      meta["category_en"] 并持久化到翻译缓存; 翻译失败回退中文原文。
+    原始中文保留在 meta["desc"]/meta["category"] 不变。
+    """
+    if not isinstance(meta, dict):
+        return meta
+    if lang != "en":
+        meta["desc_en"] = meta.get("desc_en", "")
+        meta["category_en"] = meta.get("category_en", "")
+        return meta
+
+    name = meta.get("name", "")
+    tcache = load_translate_cache()
+    entry = tcache.get(name) if name else None
+    if not isinstance(entry, dict):
+        entry = {}
+
+    desc_zh = meta.get("desc", "") or ""
+    cat_zh = meta.get("category", "") or ""
+    desc_en = entry.get("desc_en") or ""
+    cat_en = entry.get("category_en") or ""
+
+    if desc_zh and not desc_en:
+        desc_en = translate_text(desc_zh, "en")
+    if cat_zh and not cat_en:
+        cat_parts = [CATEGORY_ZH_EN.get(x) or translate_text(x, "en")
+                     for x in cat_zh.split("/") if x]
+        cat_en = " / ".join(cat_parts)
+
+    meta["desc_en"] = desc_en or desc_zh
+    meta["category_en"] = cat_en or cat_zh
+    if name and (desc_en or cat_en):
+        entry["desc_en"] = meta["desc_en"]
+        entry["category_en"] = meta["category_en"]
+        tcache[name] = entry
+        save_translate_cache(tcache)
+    return meta
+
+
 def update_thread_counts(forums: list) -> dict:
     """对比各吧当前总帖数与上次基准, 返回 {name: delta}。
 
@@ -342,7 +468,8 @@ def purge_pending_cache() -> dict:
             shutil.rmtree(AVATAR_DIR)
         except Exception:
             pass
-    for path in (AVATAR_CACHE_PATH, _meta_path(), _snapshot_path(), _thread_count_path()):
+    for path in (AVATAR_CACHE_PATH, _meta_path(), _snapshot_path(),
+                 _thread_count_path(), _translate_path()):
         if os.path.exists(path):
             try:
                 os.remove(path)
@@ -354,8 +481,8 @@ def purge_pending_cache() -> dict:
 
 
 # ---------- 关注清单快照(上次刷新的吧名 + 元信息, 供启动离线先显示) ----------
-SNAPSHOT_FIELDS = ("name", "exp", "level", "title", "desc",
-                   "members", "threads", "category", "avatar")
+SNAPSHOT_FIELDS = ("name", "exp", "level", "title", "desc", "desc_en",
+                   "members", "threads", "category", "category_en", "avatar")
 
 
 def load_list_snapshot() -> list:
@@ -423,7 +550,8 @@ def fetch_forum_meta(sess: requests.Session, name: str) -> dict:
     if cached:
         return cached
 
-    meta = {"fpic": "", "desc": "", "members": "", "threads": "", "category": ""}
+    meta = {"fpic": "", "desc": "", "desc_en": "", "members": "",
+            "threads": "", "category": "", "category_en": ""}
     hit = False
     try:
         resp = sess.get(SUGGESTION_URL, params={"word": name}, timeout=10)
@@ -452,10 +580,11 @@ def fetch_forum_meta(sess: requests.Session, name: str) -> dict:
     return meta
 
 
-def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None):
-    """返回头像本地路径; 命中永久缓存直接复用, 未命中则下载落盘; 失败返回 None。"""
+def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None, force=False):
+    """返回头像本地路径; 命中永久缓存直接复用, 未命中则下载落盘; 失败返回 None。
+    force=True 时跳过本地缓存, 联网强制重新下载。"""
     cached = get_cached_avatar(name)
-    if cached:
+    if cached and not force:
         return cached
 
     url = fpic or fetch_forum_meta(sess, name).get("fpic", "")
@@ -487,6 +616,28 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
     except Exception as e:
         if logger:
             logger.info("[%s] 头像下载失败: %s", name, e)
+        return None
+
+
+def save_local_avatar(name: str, body: bytes):
+    """把用户本地选中的图片落盘到头像永久缓存并写 meta; 成功返回路径, 否则 None。"""
+    if not body:
+        return None
+    ext = _avatar_ext_from_bytes(body) or "jpg"
+    try:
+        os.makedirs(AVATAR_DIR, exist_ok=True)
+        path = _avatar_file(name, ext)
+        with open(path, "wb") as f:
+            f.write(body)
+        meta = load_avatar_meta()
+        meta[name] = {
+            "file": os.path.basename(path),
+            "url": "local",
+            "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        save_avatar_meta(meta)
+        return path
+    except Exception:
         return None
 
 
@@ -701,14 +852,6 @@ def load_accounts():
     return accounts, current, raw
 
 
-def get_active_account():
-    accounts, current, _ = load_accounts()
-    for a in accounts:
-        if a.get("id") == current:
-            return a
-    return accounts[0] if accounts else None
-
-
 def save_accounts(accounts: list, current_id: str) -> None:
     raw = _read_raw()
     raw["accounts"] = accounts
@@ -752,7 +895,8 @@ def reimport_account(old_aid: str, bduss: str, stoken: str,
                      label: str = "", cookies: dict = None) -> tuple:
     """用新登录态覆盖指定账户条目（无需先删除再添加）。
 
-    返回 (ok, new_aid, message)。
+    返回 (ok, new_aid, err_key, arg)。失败时 err_key 为界面文案键, arg 为占位参数;
+    成功 err_key 为空。
     - 保留原备注名，除非传入非空 label；
     - 新旧 id 不同时，把旧隔离缓存目录迁移到新 id；
     - 新 id 已被另一条目占用则拒绝，避免重复账户。
@@ -760,9 +904,9 @@ def reimport_account(old_aid: str, bduss: str, stoken: str,
     accounts, current, _ = load_accounts()
     old = next((a for a in accounts if a.get("id") == old_aid), None)
     if old is None:
-        return False, old_aid, "未找到原账户。"
+        return False, old_aid, "ri_not_found", ""
     if not bduss:
-        return False, old_aid, "BDUSS 为空。"
+        return False, old_aid, "ri_empty_bduss", ""
 
     new_aid = account_id(bduss)
     cookies = cookies or {}
@@ -770,7 +914,7 @@ def reimport_account(old_aid: str, bduss: str, stoken: str,
     if new_aid != old_aid:
         dup = next((a for a in accounts if a.get("id") == new_aid), None)
         if dup is not None:
-            return False, old_aid, "新登录态对应的账户已在列表中（%s），无需重复导入。" % (
+            return False, old_aid, "ri_dup", (
                 dup.get("label") or new_aid[:6])
         old_dir = os.path.join(ACCOUNTS_DIR, old_aid)
         new_dir = os.path.join(ACCOUNTS_DIR, new_aid)
@@ -789,7 +933,7 @@ def reimport_account(old_aid: str, bduss: str, stoken: str,
     if current == old_aid:
         current = new_aid
     save_accounts(accounts, current)
-    return True, new_aid, "重新导入成功。"
+    return True, new_aid, "", ""
 
 
 def delete_account(aid: str) -> str:
@@ -818,6 +962,14 @@ def set_auto_sign(flag: bool) -> None:
     raw = _read_raw()
     raw["auto_sign"] = bool(flag)
     _write_raw(raw)
+
+
+def get_lang() -> str:
+    """界面语言: "zh"(默认) / "en"; 非法值回落 zh。打包固化时以 FIXED_LANG 为准。"""
+    if FIXED_LANG in ("zh", "en"):
+        return FIXED_LANG
+    v = str(_read_raw().get("lang", "zh") or "zh").strip().lower()
+    return v if v in ("zh", "en") else "zh"
 
 
 def load_config() -> dict:
@@ -1027,7 +1179,8 @@ def sign_pc(sess: requests.Session, tbs: str, kw: str) -> dict:
         return {"error_msg": "非 JSON 响应: %s" % resp.text[:120]}
 
 
-def do_sign(sess: requests.Session, cfg: dict, tbs: str, kw: str, logger: logging.Logger):
+def do_sign(sess: requests.Session, cfg: dict, tbs: str, kw: str,
+            logger: logging.Logger, lang: str = "zh"):
     """返回 (status, message, risk, info)。"""
     last_data = None
     if cfg.get("sign_api", "mobile") == "mobile":
@@ -1037,9 +1190,15 @@ def do_sign(sess: requests.Session, cfg: dict, tbs: str, kw: str, logger: loggin
             if status != "failed":
                 return status, msg, risk, info
             # 移动接口失败 -> 回退 PC 接口
-            logger.info("[%s] 移动接口未成功, 回退 PC 接口。", kw)
+            if lang == "en":
+                logger.info("[%s] Mobile API failed; falling back to PC.", kw)
+            else:
+                logger.info("[%s] 移动接口未成功, 回退 PC 接口。", kw)
         except requests.RequestException as e:
-            logger.info("[%s] 移动接口请求异常: %s, 回退 PC 接口。", kw, e)
+            if lang == "en":
+                logger.info("[%s] Mobile API request error: %s; falling back to PC.", kw, e)
+            else:
+                logger.info("[%s] 移动接口请求异常: %s, 回退 PC 接口。", kw, e)
 
     try:
         last_data = sign_pc(sess, tbs, kw)

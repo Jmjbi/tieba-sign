@@ -6,6 +6,7 @@
   "max_delay": 5,
   "sign_api": "mobile",
   "auto_sign": false,
+  "lang": "zh",
   "current": "",
   "accounts": []
 }
