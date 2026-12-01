@@ -1,13 +1,5 @@
 {
   "version": 1,
-  "updated": "2026-12-01",
-  "forums": {
-    "联调测试吧": {
-      "desc": "云端联调测试描述",
-      "desc_en": "Cloud E2E test desc",
-      "category": "测试",
-      "category_en": "Test",
-      "fpic": ""
-    }
-  }
+  "updated": "",
+  "forums": {}
 }
