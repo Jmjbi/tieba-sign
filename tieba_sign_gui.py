@@ -11,6 +11,17 @@ import re
 import sys
 import time
 import random
+import json
+import ssl
+import urllib.request
+import urllib.error
+
+# 复用 certifi 根证书构造 TLS 上下文(与 requests 同源), 标准库发起 HTTPS 请求
+try:
+    import certifi
+    _SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+except Exception:
+    _SSL_CONTEXT = ssl.create_default_context()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PYLIB_DIR = os.path.join(BASE_DIR, ".pylibs")
@@ -1141,18 +1152,24 @@ class UpdateWorker(QThread):
 
     def run(self):
         try:
-            resp = main.requests.get(
+            req = urllib.request.Request(
                 self.LATEST_URL,
                 headers={
                     "User-Agent": main.HEADERS["User-Agent"],
                     "Accept": "application/vnd.github+json",
                 },
-                timeout=10,
             )
-            if resp.status_code != 200:
-                self.result.emit({"status": "error", "detail": str(resp.status_code)})
+            try:
+                with urllib.request.urlopen(req, timeout=10, context=_SSL_CONTEXT) as resp:
+                    status = resp.status
+                    body = resp.read().decode("utf-8")
+            except urllib.error.HTTPError as e:
+                self.result.emit({"status": "error", "detail": str(e.code)})
                 return
-            data = resp.json()
+            if status != 200:
+                self.result.emit({"status": "error", "detail": str(status)})
+                return
+            data = json.loads(body)
             tag = str(data.get("tag_name", "")).strip()
             url = data.get("html_url") or self.PAGE_URL
             remote = self._parse_ver(tag)
