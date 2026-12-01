@@ -20,8 +20,8 @@ sys.path.insert(0, BASE_DIR)
 
 import main  # 复用底层签到逻辑
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QEvent, QTimer, QProcess, QModelIndex
-from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QEvent, QTimer, QProcess, QModelIndex, QUrl
+from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QListWidget, QListWidgetItem, QTextEdit,
@@ -58,6 +58,13 @@ TRANS = {
         "start": "开始签到",
         "quit": "退出程序",
         "restart": "重启程序",
+        "check_update": "检查更新",
+        "update_checking": "正在检查更新…",
+        "update_latest": "当前已是最新版本（%s）。",
+        "update_new": "发现新版本 %s（当前 %s）。\n前往 Release 页面下载更新。",
+        "update_open": "打开下载页",
+        "update_error": "检查更新失败：%s",
+        "update_network": "网络连接失败，请检查网络后重试。",
         "status_ready": "就绪",
         "menu_top": "移至最上方",
         "menu_up": "向上一行",
@@ -261,6 +268,13 @@ TRANS = {
         "start": "Start signing",
         "quit": "Exit",
         "restart": "Restart",
+        "check_update": "Check update",
+        "update_checking": "Checking for updates…",
+        "update_latest": "You're on the latest version (%s).",
+        "update_new": "A new version %s is available (current %s).\nOpen the release page to download.",
+        "update_open": "Open page",
+        "update_error": "Failed to check for updates: %s",
+        "update_network": "Network error; check your connection and try again.",
         "status_ready": "Ready",
         "menu_top": "Move to top",
         "menu_up": "Move up",
@@ -1108,6 +1122,49 @@ class SignWorker(QThread):
         self.finished_run.emit(stats, failures, risk, results)
 
 
+class UpdateWorker(QThread):
+    """后台检索 GitHub 最新 Release, 与本地版本号对比。"""
+
+    result = Signal(dict)
+
+    LATEST_URL = "https://api.github.com/repos/Jmjbi/tieba-sign/releases/latest"
+    PAGE_URL = "https://github.com/Jmjbi/tieba-sign/releases/latest"
+
+    def __init__(self, lang="zh", parent=None):
+        super().__init__(parent)
+        self.lang = lang
+
+    @staticmethod
+    def _parse_ver(tag):
+        m = re.search(r"(\d+)\.(\d+)\.(\d+)", str(tag or ""))
+        return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+    def run(self):
+        try:
+            resp = main.requests.get(
+                self.LATEST_URL,
+                headers={
+                    "User-Agent": main.HEADERS["User-Agent"],
+                    "Accept": "application/vnd.github+json",
+                },
+                timeout=10,
+            )
+            if resp.status_code != 200:
+                self.result.emit({"status": "error", "detail": str(resp.status_code)})
+                return
+            data = resp.json()
+            tag = str(data.get("tag_name", "")).strip()
+            url = data.get("html_url") or self.PAGE_URL
+            remote = self._parse_ver(tag)
+            local = self._parse_ver(APP_VERSION)
+            if remote > local:
+                self.result.emit({"status": "new", "version": tag, "url": url})
+            else:
+                self.result.emit({"status": "latest", "version": tag or APP_VERSION})
+        except Exception as e:
+            self.result.emit({"status": "error", "detail": str(e)})
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1123,6 +1180,7 @@ class MainWindow(QMainWindow):
         self.cache = main.load_cache()
         self.fetch_worker = None
         self.sign_worker = None
+        self.update_worker = None
         self._has_success = False   # 本次会话是否有成功签到
         self._quit_clicks = 0       # 未完成时退出按钮点击计数(三击退出)
         self._auto_run = False      # 本次是否由自动签到触发(结束后弹倒计时退出框)
@@ -1243,6 +1301,9 @@ class MainWindow(QMainWindow):
         self.lbl_version.setStyleSheet("color:#9aa0ab;")
         self.lbl_version.setMinimumHeight(30)
         status_row.addWidget(self.lbl_version)
+        self.btn_update = QPushButton(self.t("check_update"))
+        self.btn_update.setMinimumHeight(30)
+        status_row.addWidget(self.btn_update)
         self.btn_restart = QPushButton(self.t("restart"))
         self.btn_restart.setMinimumHeight(30)
         status_row.addWidget(self.btn_restart)
@@ -1259,6 +1320,7 @@ class MainWindow(QMainWindow):
         self.btn_start.clicked.connect(self.on_start)
         self.btn_quit.clicked.connect(self.on_quit)
         self.btn_restart.clicked.connect(self.on_restart)
+        self.btn_update.clicked.connect(self.on_check_update)
 
         # 恢复自动签到开关状态(屏蔽信号, 避免初始化时重复写盘)
         self.btn_auto.blockSignals(True)
@@ -2021,6 +2083,44 @@ class MainWindow(QMainWindow):
             prog, args = sys.executable, sys.argv
         QProcess.startDetached(prog, args)
         QApplication.quit()
+
+    def on_check_update(self):
+        """后台检索 GitHub 最新 Release 并与本地版本对比。"""
+        if self.update_worker and self.update_worker.isRunning():
+            return
+        self.btn_update.setEnabled(False)
+        self.lbl_status.setText(self.t("update_checking"))
+        self.update_worker = UpdateWorker(lang=self.lang)
+        self.update_worker.result.connect(self._on_update_result)
+        self.update_worker.finished.connect(self._on_update_finished)
+        self.update_worker.start()
+
+    def _on_update_finished(self):
+        self.btn_update.setEnabled(True)
+        self.lbl_status.setText(self.t("status_ready"))
+
+    def _on_update_result(self, res):
+        status = res.get("status")
+        if status == "latest":
+            self._show_message(self.t("tip"),
+                               self.t("update_latest", res.get("version", APP_VERSION)))
+        elif status == "new":
+            self._show_update_new(res.get("version", ""), res.get("url", ""))
+        else:
+            detail = res.get("detail", "")
+            msg = self.t("update_error", detail) if detail else self.t("update_network")
+            self._show_message(self.t("tip"), msg, QMessageBox.Warning)
+
+    def _show_update_new(self, version, url):
+        box = QMessageBox(self)
+        box.setWindowTitle(self.t("tip"))
+        box.setText(self.t("update_new", version, APP_VERSION))
+        box.setIcon(QMessageBox.Information)
+        btn_open = box.addButton(self.t("update_open"), QMessageBox.AcceptRole)
+        box.addButton(self.t("cancel"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is btn_open and url:
+            QDesktopServices.openUrl(QUrl(url))
 
     def on_quit(self):
         """退出: 有成功签到单击退出; 否则需三击确认。"""
