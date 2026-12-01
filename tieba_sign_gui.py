@@ -1217,7 +1217,11 @@ class CloudMetaWorker(QThread):
         try:
             index = main.fetch_cloud_index()
             if index is None:
-                self.failed.emit(_tr(self.lang, "cloud_network"))
+                err = getattr(main, "_LAST_CLOUD_ERROR", "") or ""
+                if err:
+                    self.failed.emit(_tr(self.lang, "cloud_error", err))
+                else:
+                    self.failed.emit(_tr(self.lang, "cloud_network"))
                 return
             stub = _LogStub(lambda m: None)
             stats = main.apply_cloud_meta(self.forums, index, stub)
