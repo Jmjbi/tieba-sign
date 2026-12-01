@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角重启按钮左侧)
-APP_VERSION = "v1.1.0"
+APP_VERSION = "v1.1.1"
 
 # ---------- 界面文案双语字典 ----------
 TRANS = {
