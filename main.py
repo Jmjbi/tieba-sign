@@ -946,6 +946,7 @@ CLOUD_MAX_BYTES = 2 * 1024 * 1024
 # 头像直链允许的域名后缀(白名单); 镜像头像走 raw.githubusercontent.com
 CLOUD_AVATAR_HOSTS = (
     "tieba.baidu.com", "c.tieba.baidu.com", "tiebapic.baidu.com",
+    "imgsrc.baidu.com", "hiphotos.baidu.com",
     "gimg0.baidu.com", "gimg1.baidu.com", "gimg2.baidu.com", "gimg3.baidu.com",
 )
 CLOUD_MIRROR_HOST = "raw.githubusercontent.com"
