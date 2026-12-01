@@ -16,6 +16,10 @@ import hashlib
 import html
 import logging
 import shutil
+import ssl
+import urllib.request
+import urllib.error
+import urllib.parse
 from datetime import datetime
 
 import requests
@@ -641,6 +645,175 @@ def save_local_avatar(name: str, body: bytes):
         return None
 
 
+# ---------- 云端只读索引: 拉取公开元信息并为本地缺失项补缺 ----------
+def _cloud_ssl_context():
+    """复用 certifi 根证书构造 TLS 上下文; 缺失时回退系统默认。"""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _valid_cloud_avatar_url(url: str) -> bool:
+    """校验头像 URL: 仅允许 https, 且域名落在白名单(直链 CDN 或仓库 raw 镜像)。"""
+    if not url or not isinstance(url, str):
+        return False
+    try:
+        pr = urllib.parse.urlparse(url)
+    except Exception:
+        return False
+    if pr.scheme != "https":
+        return False
+    host = (pr.hostname or "").lower()
+    if host == CLOUD_MIRROR_HOST:
+        return True
+    return any(host == h or host.endswith("." + h) for h in CLOUD_AVATAR_HOSTS)
+
+
+def _resolve_cloud_avatar_url(value: str) -> str:
+    """索引 avatar 字段: 绝对 http(s) 直链原样返回; 仓库内相对路径拼成 raw 绝对地址。"""
+    if not value:
+        return ""
+    value = str(value).strip()
+    if value.startswith("http://") or value.startswith("https://"):
+        return value
+    if value.startswith("/"):
+        value = value.lstrip("/")
+    return CLOUD_REPO_RAW_BASE + value
+
+
+def fetch_cloud_index() -> dict:
+    """拉取云端公开索引并做结构校验; 失败/非法返回 None。不带任何凭据/Cookie。"""
+    try:
+        req = urllib.request.Request(
+            CLOUD_INDEX_URL,
+            headers={
+                "User-Agent": HEADERS["User-Agent"],
+                "Accept": "application/json",
+            },
+        )
+        body = b""
+        with urllib.request.urlopen(req, timeout=10, context=_cloud_ssl_context()) as resp:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                body += chunk
+                if len(body) > CLOUD_MAX_BYTES:
+                    return None
+        data = json.loads(body.decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("forums"), dict):
+        return None
+    return data
+
+
+def _download_cloud_avatar(name: str, url: str, logger=None):
+    """用独立无 Cookie 会话下载云端头像, 魔数校验后落盘; 成功返回本地路径, 否则 None。"""
+    if not _valid_cloud_avatar_url(url):
+        if logger:
+            logger.info("[%s] 云端头像地址不在白名单, 已跳过。", name)
+        return None
+    sess = requests.Session()
+    sess.trust_env = False  # 云端为公开站点, 忽略本机代理
+    try:
+        resp = sess.get(url, headers=HEADERS, timeout=10)
+        body = resp.content
+        ext = _avatar_ext_from_bytes(body)
+        if not ext:
+            if logger:
+                logger.info("[%s] 云端头像响应非图片, 已跳过缓存。", name)
+            return None
+        os.makedirs(AVATAR_DIR, exist_ok=True)
+        path = _avatar_file(name, ext)
+        with open(path, "wb") as f:
+            f.write(body)
+        meta = load_avatar_meta()
+        meta[name] = {
+            "file": os.path.basename(path),
+            "url": url,
+            "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        save_avatar_meta(meta)
+        return path
+    except Exception as e:
+        if logger:
+            logger.info("[%s] 云端头像下载失败: %s", name, e)
+        return None
+
+
+def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
+    """用云端索引为当前列表中本地缺描述/头像的吧补缺。
+
+    - 不覆盖已有本地缓存与用户自定义描述;
+    - 描述/分类写入账户隔离的元信息缓存, 头像写入全局头像缓存;
+    - 返回统计: {"desc": [吧名...], "avatar": [吧名...]}。
+    """
+    stats = {"desc": [], "avatar": []}
+    if not isinstance(index, dict):
+        return stats
+    cloud = index.get("forums")
+    if not isinstance(cloud, dict):
+        return stats
+
+    meta_mp = load_meta_cache()
+    for f in forums:
+        if not isinstance(f, dict):
+            continue
+        name = f.get("name")
+        if not name:
+            continue
+        entry = cloud.get(name)
+        if not isinstance(entry, dict):
+            continue
+
+        desc = str(entry.get("desc") or "").strip()
+        desc_en = str(entry.get("desc_en") or "").strip()
+        category = str(entry.get("category") or "").strip()
+        category_en = str(entry.get("category_en") or "").strip()
+        fpic = str(entry.get("fpic") or "").strip()
+
+        cached = meta_mp.get(name)
+        if not isinstance(cached, dict):
+            cached = {}
+
+        # 描述补缺: 用户自定义描述优先, 本地已有描述不被云端覆盖
+        custom = load_custom_desc(name)
+        if not custom and not str(cached.get("desc") or "").strip() and desc:
+            cached.setdefault("fpic", fpic)
+            cached["desc"] = desc
+            if desc_en:
+                cached["desc_en"] = desc_en
+            if category:
+                cached["category"] = category
+            if category_en:
+                cached["category_en"] = category_en
+            cached.setdefault("members", "")
+            cached.setdefault("threads", "")
+            cached["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            meta_mp[name] = cached
+            f["desc"] = f["desc"] or desc
+            f["desc_en"] = f.get("desc_en") or desc_en
+            f["category"] = f.get("category") or category
+            f["category_en"] = f.get("category_en") or category_en
+            stats["desc"].append(name)
+
+        # 头像补缺: 本地无有效头像缓存才下载
+        if not get_cached_avatar(name):
+            avatar_url = _resolve_cloud_avatar_url(
+                str(entry.get("avatar") or entry.get("fpic") or ""))
+            if avatar_url:
+                path = _download_cloud_avatar(name, avatar_url, logger)
+                if path:
+                    f["avatar"] = path
+                    stats["avatar"].append(name)
+
+    save_meta_cache(meta_mp)
+    return stats
+
+
 # ---------- 自定义描述映射(原始吧名 -> 用户编辑的描述, 永久保存) ----------
 def load_desc_map() -> dict:
     if not os.path.exists(_desc_path()):
@@ -759,6 +932,23 @@ HEADERS = {
     ),
     "Referer": "https://tieba.baidu.com/",
 }
+
+# ---------- 云端只读索引(公开头像/描述兜底; 客户端只下载, 不上报任何本机信息) ----------
+# 索引承载于仓库静态目录 raw; 起步存贴吧 fpic 直链, 后续可镜像到 data/avatars/。
+CLOUD_INDEX_URL = (
+    "https://raw.githubusercontent.com/Jmjbi/tieba-sign/main/data/meta_index.json"
+)
+CLOUD_REPO_RAW_BASE = (
+    "https://raw.githubusercontent.com/Jmjbi/tieba-sign/main/"
+)
+# 索引响应大小上限(2MB), 防止异常大文件拖垮内存
+CLOUD_MAX_BYTES = 2 * 1024 * 1024
+# 头像直链允许的域名后缀(白名单); 镜像头像走 raw.githubusercontent.com
+CLOUD_AVATAR_HOSTS = (
+    "tieba.baidu.com", "c.tieba.baidu.com", "tiebapic.baidu.com",
+    "gimg0.baidu.com", "gimg1.baidu.com", "gimg2.baidu.com", "gimg3.baidu.com",
+)
+CLOUD_MIRROR_HOST = "raw.githubusercontent.com"
 
 # 命中这些关键词时判定为风控/验证码, 中止后续批量签到
 RISK_KEYWORDS = ("验证码", "captcha", "频繁", "稍后再试", "操作过快")
@@ -961,6 +1151,17 @@ def get_auto_sign() -> bool:
 def set_auto_sign(flag: bool) -> None:
     raw = _read_raw()
     raw["auto_sign"] = bool(flag)
+    _write_raw(raw)
+
+
+def get_last_update_check() -> str:
+    """上次启动自动检查更新的日期(YYYY-MM-DD), 未检查过返回空串。"""
+    return str(_read_raw().get("last_update_check", "") or "")
+
+
+def set_last_update_check(date_str: str) -> None:
+    raw = _read_raw()
+    raw["last_update_check"] = date_str
     _write_raw(raw)
 
 
