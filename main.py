@@ -17,6 +17,7 @@ import html
 import logging
 import shutil
 import ssl
+import base64
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -683,31 +684,67 @@ def _resolve_cloud_avatar_url(value: str) -> str:
     return CLOUD_REPO_RAW_BASE + value
 
 
-def fetch_cloud_index() -> dict:
-    """拉取云端公开索引并做结构校验; 失败/非法返回 None。不带任何凭据/Cookie。"""
-    try:
-        req = urllib.request.Request(
-            CLOUD_INDEX_URL,
-            headers={
-                "User-Agent": HEADERS["User-Agent"],
-                "Accept": "application/json",
-            },
-        )
-        body = b""
-        with urllib.request.urlopen(req, timeout=10, context=_cloud_ssl_context()) as resp:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                body += chunk
-                if len(body) > CLOUD_MAX_BYTES:
-                    return None
-        data = json.loads(body.decode("utf-8"))
-    except Exception:
-        return None
+# 记录最近一次云端索引拉取失败的原因(供界面/日志回显), 成功后清空。
+_LAST_CLOUD_ERROR = ""
+
+
+def _cloud_http_get(url: str, timeout: int = 10) -> bytes:
+    """urllib 拉取公开 URL 字节流, 限大小; 失败抛原始异常。不带任何凭据/Cookie。"""
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": HEADERS["User-Agent"],
+            "Accept": "application/json",
+        },
+    )
+    body = b""
+    with urllib.request.urlopen(req, timeout=timeout, context=_cloud_ssl_context()) as resp:
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            body += chunk
+            if len(body) > CLOUD_MAX_BYTES:
+                raise ValueError("索引响应超过大小上限")
+    return body
+
+
+def _cloud_parse_index(body: bytes, kind: str):
+    """按通道类型解析索引字节流并做结构校验; 非法抛 ValueError。"""
+    if kind == "api":
+        wrapper = json.loads(body.decode("utf-8"))
+        content = wrapper.get("content") if isinstance(wrapper, dict) else None
+        if not content:
+            raise ValueError("API 响应缺少 content 字段")
+        body = base64.b64decode(content)
+    data = json.loads(body.decode("utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("forums"), dict):
-        return None
+        raise ValueError("索引结构非法(缺少 forums)")
     return data
+
+
+def fetch_cloud_index(logger=None) -> dict:
+    """依次尝试多个公开通道拉取云端索引; 任一成功且结构合法即返回。
+
+    全部失败时把各通道原因记入 _LAST_CLOUD_ERROR 并返回 None。不带任何凭据/Cookie。
+    """
+    global _LAST_CLOUD_ERROR
+    errors = []
+    for name, url, kind in CLOUD_INDEX_SOURCES:
+        try:
+            body = _cloud_http_get(url)
+            data = _cloud_parse_index(body, kind)
+            _LAST_CLOUD_ERROR = ""
+            if logger:
+                logger.info("云端索引已通过 %s 通道获取。", name)
+            return data
+        except Exception as e:
+            reason = f"{name}: {type(e).__name__}: {str(e)[:120]}"
+            errors.append(reason)
+            if logger:
+                logger.warning("云端索引 %s 通道失败: %s", name, e)
+    _LAST_CLOUD_ERROR = " | ".join(errors)
+    return None
 
 
 def _download_cloud_avatar(name: str, url: str, logger=None):
@@ -934,13 +971,29 @@ HEADERS = {
 }
 
 # ---------- 云端只读索引(公开头像/描述兜底; 客户端只下载, 不上报任何本机信息) ----------
-# 索引承载于仓库静态目录 raw; 起步存贴吧 fpic 直链, 后续可镜像到 data/avatars/。
+CLOUD_REPO_OWNER = "Jmjbi"
+CLOUD_REPO_NAME = "tieba-sign"
+CLOUD_REPO_BRANCH = "main"
+CLOUD_INDEX_PATH = "data/meta_index.json"
 CLOUD_INDEX_URL = (
-    "https://raw.githubusercontent.com/Jmjbi/tieba-sign/main/data/meta_index.json"
+    f"https://raw.githubusercontent.com/{CLOUD_REPO_OWNER}/{CLOUD_REPO_NAME}/"
+    f"{CLOUD_REPO_BRANCH}/{CLOUD_INDEX_PATH}"
 )
 CLOUD_REPO_RAW_BASE = (
-    "https://raw.githubusercontent.com/Jmjbi/tieba-sign/main/"
+    f"https://raw.githubusercontent.com/{CLOUD_REPO_OWNER}/{CLOUD_REPO_NAME}/"
+    f"{CLOUD_REPO_BRANCH}/"
 )
+# 索引拉取多通道兜底: 主 raw -> jsdelivr 公共 CDN -> GitHub API contents(匿名, base64)。
+# kind=json 直接解析响应体; kind=api 解析 contents JSON 并取 base64 content 字段。
+CLOUD_INDEX_SOURCES = [
+    ("raw", CLOUD_INDEX_URL, "json"),
+    ("jsdelivr",
+     f"https://cdn.jsdelivr.net/gh/{CLOUD_REPO_OWNER}/{CLOUD_REPO_NAME}@"
+     f"{CLOUD_REPO_BRANCH}/{CLOUD_INDEX_PATH}", "json"),
+    ("api",
+     f"https://api.github.com/repos/{CLOUD_REPO_OWNER}/{CLOUD_REPO_NAME}/"
+     f"contents/{CLOUD_INDEX_PATH}?ref={CLOUD_REPO_BRANCH}", "api"),
+]
 # 索引响应大小上限(2MB), 防止异常大文件拖垮内存
 CLOUD_MAX_BYTES = 2 * 1024 * 1024
 # 头像直链允许的域名后缀(白名单); 镜像头像走 raw.githubusercontent.com
