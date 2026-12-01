@@ -13,8 +13,10 @@ import time
 import random
 import json
 import ssl
+from datetime import date
 import urllib.request
 import urllib.error
+import urllib.parse
 
 # 复用 certifi 根证书构造 TLS 上下文(与 requests 同源), 标准库发起 HTTPS 请求
 try:
@@ -55,6 +57,13 @@ TRANS = {
         "help_btn": "如何切换账户",
         "alt_hint": "Alt+点击复选框单独选定该吧",
         "clear_btn": "清理缓存",
+        "cloud_btn": "云端补全",
+        "cloud_checking": "正在从云端补全缺失信息…",
+        "cloud_done": "云端补全完成：补全描述 %s 个、头像 %s 个。",
+        "cloud_none": "云端索引中没有可补全的信息。",
+        "cloud_error": "云端补全失败：%s",
+        "cloud_network": "云端连接失败，请检查网络后重试。",
+        "cloud_empty_list": "当前列表为空，暂无可补全的贴吧。",
         "auto_on": "自动签到：开",
         "auto_off": "自动签到：关",
         "group_a": "A · 关注的吧",
@@ -81,6 +90,7 @@ TRANS = {
         "menu_up": "向上一行",
         "menu_down": "向下一行",
         "menu_bottom": "移至最下方",
+        "menu_browse": "去吧里逛逛",
         "avatar_refresh": "重新获取头像",
         "avatar_local": "本地上传图片",
         "avatar_pick_title": "选择头像图片",
@@ -198,6 +208,7 @@ TRANS = {
         "log_risk": "触发风控/验证码，为保护账号中止后续签到。",
         "log_skip": "[%s] 今日已签到，跳过。",
         "log_all_done": "所选贴吧今日均已签到，无需操作。",
+        "undone_all_done": "当前所有贴吧均已签到……",
         "log_start": "开始签到，本次 %d 个贴吧。",
         "log_summary": "签到完成：成功 %d，已签到 %d，失败 %d。",
         "log_fail_detail": "失败明细：",
@@ -265,6 +276,13 @@ TRANS = {
         "help_btn": "How to switch account",
         "alt_hint": "Alt+click a checkbox to select only that forum",
         "clear_btn": "Clear cache",
+        "cloud_btn": "Cloud fill",
+        "cloud_checking": "Fetching missing info from cloud…",
+        "cloud_done": "Cloud update done: %s desc(s), %s avatar(s) filled.",
+        "cloud_none": "No matching info in the cloud index.",
+        "cloud_error": "Cloud update failed: %s",
+        "cloud_network": "Cloud connection failed; check your network and retry.",
+        "cloud_empty_list": "The list is empty; nothing to fill.",
         "auto_on": "Auto sign: On",
         "auto_off": "Auto sign: Off",
         "group_a": "A · Followed forums",
@@ -291,6 +309,7 @@ TRANS = {
         "menu_up": "Move up",
         "menu_down": "Move down",
         "menu_bottom": "Move to bottom",
+        "menu_browse": "Open forum in browser",
         "avatar_refresh": "Re-fetch avatar",
         "avatar_local": "Upload local image",
         "avatar_pick_title": "Choose avatar image",
@@ -408,6 +427,7 @@ TRANS = {
         "log_risk": "Risk control / captcha triggered; stopped to protect the account.",
         "log_skip": "[%s] Already signed today, skipped.",
         "log_all_done": "All selected forums already signed today; nothing to do.",
+        "undone_all_done": "All forums are signed in today…",
         "log_start": "Start signing: %d forums this run.",
         "log_summary": "Done: %d signed, %d already, %d failed.",
         "log_fail_detail": "Failures:",
@@ -1182,6 +1202,30 @@ class UpdateWorker(QThread):
             self.result.emit({"status": "error", "detail": str(e)})
 
 
+class CloudMetaWorker(QThread):
+    """后台拉取云端公开索引, 为本地缺失的描述/头像补缺; 纯只读下载, 不上报本机信息。"""
+
+    done = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, forums, lang="zh", parent=None):
+        super().__init__(parent)
+        self.forums = forums
+        self.lang = lang
+
+    def run(self):
+        try:
+            index = main.fetch_cloud_index()
+            if index is None:
+                self.failed.emit(_tr(self.lang, "cloud_network"))
+                return
+            stub = _LogStub(lambda m: None)
+            stats = main.apply_cloud_meta(self.forums, index, stub)
+            self.done.emit({"forums": self.forums, "stats": stats})
+        except Exception as e:
+            self.failed.emit(_tr(self.lang, "cloud_error", str(e)))
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1198,6 +1242,8 @@ class MainWindow(QMainWindow):
         self.fetch_worker = None
         self.sign_worker = None
         self.update_worker = None
+        self.cloud_worker = None
+        self._forums = []
         self._has_success = False   # 本次会话是否有成功签到
         self._quit_clicks = 0       # 未完成时退出按钮点击计数(三击退出)
         self._auto_run = False      # 本次是否由自动签到触发(结束后弹倒计时退出框)
@@ -1210,6 +1256,11 @@ class MainWindow(QMainWindow):
         # 启动后延迟触发一次自动签到(等待本地快照填充到列表)
         if main.get_auto_sign():
             QTimer.singleShot(1000, self._maybe_auto_sign)
+        # 每天首次启动自动检查一次更新; 当天内再次启动不再自动检查
+        self._update_auto = False
+        if main.get_last_update_check() != date.today().isoformat():
+            main.set_last_update_check(date.today().isoformat())
+            QTimer.singleShot(1500, lambda: self.on_check_update(auto=True))
 
     def t(self, key: str, *a, **kw) -> str:
         return _tr(self.lang, key, *a, **kw)
@@ -1236,6 +1287,15 @@ class MainWindow(QMainWindow):
         self.hint.setStyleSheet("color: #9aa0ab;")
         topbar.addWidget(self.hint)
         topbar.addStretch(1)
+        self.btn_restart = QPushButton()
+        self.btn_restart.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
+        self.btn_restart.setToolTip(self.t("restart"))
+        self.btn_restart.setFixedSize(32, 32)
+        self.btn_restart.setStyleSheet("QPushButton { border: none; background: transparent; }")
+        topbar.addWidget(self.btn_restart)
+        self.btn_cloud = QPushButton(self.t("cloud_btn"))
+        self.btn_cloud.setMinimumHeight(32)
+        topbar.addWidget(self.btn_cloud)
         self.btn_clear = QPushButton(self.t("clear_btn"))
         topbar.addWidget(self.btn_clear)
         self.btn_auto = QPushButton(self.t("auto_off"))
@@ -1321,15 +1381,13 @@ class MainWindow(QMainWindow):
         self.btn_update = QPushButton(self.t("check_update"))
         self.btn_update.setMinimumHeight(30)
         status_row.addWidget(self.btn_update)
-        self.btn_restart = QPushButton(self.t("restart"))
-        self.btn_restart.setMinimumHeight(30)
-        status_row.addWidget(self.btn_restart)
         root.addLayout(status_row)
 
         self.btn_refresh.clicked.connect(self.on_refresh)
         self.btn_toggle_check.clicked.connect(self._on_toggle_check)
         self.btn_view_undone.clicked.connect(self._on_view_undone)
         self.btn_clear.clicked.connect(self.on_clear_cache)
+        self.btn_cloud.clicked.connect(self.on_cloud_fill)
         self.btn_auto.toggled.connect(self.on_toggle_auto_sign)
         self.btn_help.clicked.connect(self.on_help_account)
         self.btn_manage.clicked.connect(self.on_manage_account)
@@ -1337,7 +1395,7 @@ class MainWindow(QMainWindow):
         self.btn_start.clicked.connect(self.on_start)
         self.btn_quit.clicked.connect(self.on_quit)
         self.btn_restart.clicked.connect(self.on_restart)
-        self.btn_update.clicked.connect(self.on_check_update)
+        self.btn_update.clicked.connect(lambda: self.on_check_update())
 
         # 恢复自动签到开关状态(屏蔽信号, 避免初始化时重复写盘)
         self.btn_auto.blockSignals(True)
@@ -1425,6 +1483,8 @@ class MainWindow(QMainWindow):
         act_up = menu.addAction(self.t("menu_up"))
         act_down = menu.addAction(self.t("menu_down"))
         act_bottom = menu.addAction(self.t("menu_bottom"))
+        menu.addSeparator()
+        act_browse = menu.addAction(self.t("menu_browse"))
         act_top.setEnabled(idx > 0)
         act_up.setEnabled(idx > 0)
         act_down.setEnabled(idx < count - 1)
@@ -1438,6 +1498,16 @@ class MainWindow(QMainWindow):
             self._move_row_to(row, "down")
         elif chosen is act_bottom:
             self._move_row_to(row, "bottom")
+        elif chosen is act_browse:
+            self._open_forum(row)
+
+    def _open_forum(self, row):
+        """用本地默认浏览器打开当前选中贴吧主页, 一键逛逛。"""
+        name = getattr(row, "name", "")
+        if not name:
+            return
+        url = "https://tieba.baidu.com/f?kw=" + urllib.parse.quote(name)
+        QDesktopServices.openUrl(QUrl(url))
 
     def _show_avatar_menu(self, row, pos):
         """头像区域右键: 重新联网获取头像, 或本地选图上传。"""
@@ -1446,11 +1516,15 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         act_refresh = menu.addAction(self.t("avatar_refresh"))
         act_local = menu.addAction(self.t("avatar_local"))
+        menu.addSeparator()
+        act_browse = menu.addAction(self.t("menu_browse"))
         chosen = menu.exec(pos)
         if chosen is act_refresh:
             self._refresh_avatar(row)
         elif chosen is act_local:
             self._pick_local_avatar(row)
+        elif chosen is act_browse:
+            self._open_forum(row)
 
     def _refresh_avatar(self, row):
         """优先联网按 fpic 强制重下头像; 取不到/失败则回退本地选图。"""
@@ -1581,6 +1655,9 @@ class MainWindow(QMainWindow):
             item = self.lw.item(i)
             name = item.data(Qt.UserRole)
             (done if main.is_done_today(self.cache, name) else undone).append(name)
+        if not undone:
+            self._append_log(self.t("undone_all_done"), "green")
+            return
         self._reorder_by_names(undone + done)
         self._undone_view = True
 
@@ -1694,6 +1771,10 @@ class MainWindow(QMainWindow):
         elif level == "white":
             fmt = QTextCharFormat()
             fmt.setForeground(QColor("#ffb74d"))
+            cursor.insertText(text + "\n", fmt)
+        elif level == "green":
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor("#4caf50"))
             cursor.insertText(text + "\n", fmt)
         else:
             # normal / warn 均走富文本: 正文白色, 吧名/等级/经验/数字分段上色
@@ -2076,6 +2157,9 @@ class MainWindow(QMainWindow):
             return
         main.save_accounts(accounts, aid)
         self._apply_account()
+        # 开启自动签到时, 切换账户并待列表获取完成后自动签到一次
+        if main.get_auto_sign():
+            QTimer.singleShot(1000, self._maybe_auto_sign)
 
     def _apply_quit_style(self):
         """退出按钮样式: 未完成签到为浅色(三击退出), 有成功签到后为白色(单击退出)。"""
@@ -2101,32 +2185,82 @@ class MainWindow(QMainWindow):
         QProcess.startDetached(prog, args)
         QApplication.quit()
 
-    def on_check_update(self):
-        """后台检索 GitHub 最新 Release 并与本地版本对比。"""
+    def on_cloud_fill(self):
+        """手动触发: 从仓库云端索引补缺本地缺失的描述/头像; 默认离线, 仅此按钮发起云端请求。"""
+        if self.cloud_worker and self.cloud_worker.isRunning():
+            return
+        if self.fetch_worker and self.fetch_worker.isRunning():
+            self.lbl_status.setText(self.t("refresh_busy"))
+            return
+        if not self._forums:
+            self._append_log(self.t("cloud_empty_list"), "warn")
+            self._show_message(self.t("tip"), self.t("cloud_empty_list"), QMessageBox.Warning)
+            return
+        self.btn_cloud.setEnabled(False)
+        self.lbl_status.setText(self.t("cloud_checking"))
+        self._append_log(SEP_LINE, "white")
+        self._append_log(self.t("cloud_checking"))
+        # 浅拷贝列表字典供后台补缺; 不传入含凭据的登录会话
+        forums = [dict(f) for f in self._forums if isinstance(f, dict)]
+        self.cloud_worker = CloudMetaWorker(forums, lang=self.lang)
+        self.cloud_worker.done.connect(self._on_cloud_done)
+        self.cloud_worker.failed.connect(self._on_cloud_failed)
+        self.cloud_worker.start()
+
+    def _on_cloud_done(self, payload):
+        self.btn_cloud.setEnabled(True)
+        self.lbl_status.setText(self.t("status_ready"))
+        forums = payload.get("forums", [])
+        stats = payload.get("stats", {})
+        self._forums = forums
+        self._populate(forums)
+        n_desc = len(stats.get("desc", []))
+        n_avatar = len(stats.get("avatar", []))
+        if n_desc or n_avatar:
+            self._append_log(self.t("cloud_done", n_desc, n_avatar), "green")
+        else:
+            self._append_log(self.t("cloud_none"), "warn")
+
+    def _on_cloud_failed(self, msg):
+        self.btn_cloud.setEnabled(True)
+        self.lbl_status.setText(self.t("status_ready"))
+        detail = msg or self.t("cloud_network")
+        self._append_log(self.t("cloud_error", detail), "error")
+        self._show_message(self.t("tip"), detail, QMessageBox.Warning)
+
+    def on_check_update(self, auto=False):
+        """后台检索 GitHub 最新 Release 并与本地版本对比。
+        auto=True 为每日首次启动的静默检查: 仅发现新版本时弹窗, 已是最新/失败不打扰。"""
         if self.update_worker and self.update_worker.isRunning():
             return
-        self.btn_update.setEnabled(False)
-        self.lbl_status.setText(self.t("update_checking"))
+        self._update_auto = auto
+        if not auto:
+            self.btn_update.setEnabled(False)
+            self.lbl_status.setText(self.t("update_checking"))
         self.update_worker = UpdateWorker(lang=self.lang)
         self.update_worker.result.connect(self._on_update_result)
         self.update_worker.finished.connect(self._on_update_finished)
         self.update_worker.start()
 
     def _on_update_finished(self):
-        self.btn_update.setEnabled(True)
-        self.lbl_status.setText(self.t("status_ready"))
+        if not getattr(self, "_update_auto", False):
+            self.btn_update.setEnabled(True)
+            self.lbl_status.setText(self.t("status_ready"))
 
     def _on_update_result(self, res):
         status = res.get("status")
+        auto = getattr(self, "_update_auto", False)
         if status == "latest":
-            self._show_message(self.t("tip"),
-                               self.t("update_latest", res.get("version", APP_VERSION)))
+            if not auto:
+                self._show_message(self.t("tip"),
+                                   self.t("update_latest", res.get("version", APP_VERSION)))
         elif status == "new":
             self._show_update_new(res.get("version", ""), res.get("url", ""))
         else:
-            detail = res.get("detail", "")
-            msg = self.t("update_error", detail) if detail else self.t("update_network")
-            self._show_message(self.t("tip"), msg, QMessageBox.Warning)
+            if not auto:
+                detail = res.get("detail", "")
+                msg = self.t("update_error", detail) if detail else self.t("update_network")
+                self._show_message(self.t("tip"), msg, QMessageBox.Warning)
 
     def _show_update_new(self, version, url):
         box = QMessageBox(self)
@@ -2169,6 +2303,7 @@ class MainWindow(QMainWindow):
         """启动先用本地快照离线填充界面, 再后台联网刷新更新。"""
         snapshot = main.load_list_snapshot()
         if snapshot:
+            self._forums = snapshot
             self._populate(snapshot)
             self.lbl_status.setText(self.t("log_snapshot", len(snapshot)))
             self._append_log(self.t("log_snapshot2", len(snapshot)), count_color="#ffb74d")
@@ -2199,6 +2334,7 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("log_format_err"), "error")
             return
         forums = payload.get("forums", [])
+        self._forums = forums
         missing_info = payload.get("missing_info", [])
         deltas = main.update_thread_counts(forums)
         for f in forums:
