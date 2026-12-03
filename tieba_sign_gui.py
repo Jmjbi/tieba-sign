@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角重启按钮左侧)
-APP_VERSION = "v1.1.2"
+APP_VERSION = "v1.1.3"
 
 # ---------- 界面文案双语字典 ----------
 TRANS = {
@@ -215,6 +215,7 @@ TRANS = {
         "undone_all_done": "当前所有贴吧均已签到……",
         "log_start": "开始签到，本次 %d 个贴吧。",
         "log_summary": "签到完成：成功 %d，已签到 %d，失败 %d。",
+        "log_total_wall": "本轮端到端总耗时：%s",
         "log_fail_detail": "失败明细：",
         "log_no_forum_auto": "没有勾选任何贴吧，本次自动签到未执行。",
         "log_no_forum_manual": "没有勾选任何贴吧，请先勾选需要签到的吧。",
@@ -441,6 +442,7 @@ TRANS = {
         "undone_all_done": "All forums are signed in today…",
         "log_start": "Start signing: %d forums this run.",
         "log_summary": "Done: %d signed, %d already, %d failed.",
+        "log_total_wall": "Total time this run: %s",
         "log_fail_detail": "Failures:",
         "log_no_forum_auto": "No forum checked; auto sign skipped.",
         "log_no_forum_manual": "Check at least one forum first.",
@@ -1089,6 +1091,10 @@ class SignWorker(QThread):
         self.tbs = tbs
         self.targets = targets
         self.lang = lang
+        # 文件日志: 逐条耗时与端到端总耗时落盘, 便于复盘签到速度曲线
+        self.file_log, self.log_path = main.make_file_logger("sign")
+        self.run_t0 = time.perf_counter()
+        self.total_wall_ms = 0.0
 
     def _status_parts(self, exp, level, title) -> str:
         parts = [_tr(self.lang, "exp", main.format_exp_progress(level, exp))]
@@ -1113,6 +1119,19 @@ class SignWorker(QThread):
         except Exception:
             return str(old_exp or "").strip()
 
+    @staticmethod
+    def _exp_num(v):
+        """解析经验文本分子(兼容 '7/15' 或纯数字), 不可解析返回 None。"""
+        try:
+            return int(str(v).strip().split("/")[0])
+        except Exception:
+            return None
+
+    def _exp_gt(self, a, b) -> bool:
+        """经验 a 是否严格高于 b; 任一不可解析视为否。"""
+        na, nb = self._exp_num(a), self._exp_num(b)
+        return na is not None and nb is not None and na > nb
+
     def run(self):
         stats = {"success": 0, "signed": 0, "failed": 0}
         failures = []
@@ -1120,47 +1139,40 @@ class SignWorker(QThread):
         risk = False
         stub = _LogStub(lambda m: self.log.emit(m))
         total = len(self.targets)
-        latest_map = None  # 签后重拉的整份列表缓存, 整轮惰性拉取一次复用
+        state = {"latest_map": None}  # 签后重拉整份列表缓存, 整轮惰性拉取一次复用
 
-        for idx, t in enumerate(self.targets, start=1):
-            kw = t["name"]
-            # 本次列表未取到经验/等级/称号时, 用永久缓存中的签前记录兜底, 保证签前/签后对比有基准
+        def _fallback(t):
+            # 本次列表未取到经验/等级/称号时, 用永久缓存中的签前记录兜底
             for _k in ("exp", "level", "title"):
                 if not str(t.get(_k, "")).strip():
-                    t[_k] = main.get_cached_exp(kw).get(_k, "")
-            self.progress.emit(_tr(self.lang, "log_progress", idx, total, kw))
+                    t[_k] = main.get_cached_exp(t["name"]).get(_k, "")
 
-            # 签前状态行(A-1): 取本次获取列表时缓存的等级/经验/称号; 吧名仅在此行输出一次
+        def _render(idx, t, status, msg, info):
+            kw = t["name"]
+            self.progress.emit(_tr(self.lang, "log_progress", idx, total, kw))
+            # 签前状态行(A-1): 吧名仅在此行输出一次
             self.log.emit("[%s] %s" % (
                 kw, self._status_parts(t.get("exp", ""), t.get("level", ""), t.get("title", ""))))
 
-            try:
-                status, msg, risk, info = main.do_sign(
-                    self.sess, self.cfg, self.tbs, kw, stub, lang=self.lang)
-            except Exception as e:
-                status, msg, risk, info = "failed", _tr(self.lang, "log_uncaught", e), False, {}
-
-            stats[status] = stats.get(status, 0) + 1
-            if status == "failed":
-                failures.append((kw, msg))
-            results.append((kw, status))
-
             if status == "success":
                 bonus = str(info.get("sign_bonus_point", "") or "").strip()
+                # 固化签前快照(A-1 基准), 避免被签后重拉/估算回写影响
+                old_exp = str(t.get("exp", "") or "").strip()
                 old_lv = str(t.get("level", "") or "").strip()
                 old_title = str(t.get("title", "") or "").strip()
-                # 签后优先取服务端最新经验/等级/称号: 整轮惰性重拉一次整份列表并复用;
-                # 重拉失败或缺字段时退回「签前值 + 本次增量」估算, 等级/称号沿用签前。
-                if latest_map is None:
-                    latest_map = {}
+                # 签后即时反馈按「签前值 + 本次增量」估算; 整轮惰性重拉一次整份列表,
+                # 仅当服务端已入账、新值确实高于估算时采纳; 入账延迟下重拉仍是旧值, 不回退覆盖估算。
+                est_exp = self._estimate_exp(old_exp, bonus)
+                if state["latest_map"] is None:
+                    state["latest_map"] = {}
                     try:
-                        latest_map = {r["name"]: r
-                                      for r in main.fetch_followed(self.sess, stub)}
+                        state["latest_map"] = {r["name"]: r
+                                              for r in main.fetch_followed(self.sess, stub)}
                     except Exception:
-                        latest_map = {}
-                row = latest_map.get(kw, {})
-                new_exp = (str(row.get("exp", "") or "").strip()
-                           or self._estimate_exp(t.get("exp", ""), bonus))
+                        state["latest_map"] = {}
+                row = state["latest_map"].get(kw, {})
+                row_exp = str(row.get("exp", "") or "").strip()
+                new_exp = row_exp if self._exp_gt(row_exp, est_exp) else est_exp
                 new_lv = str(row.get("level", "") or "").strip() or old_lv
                 new_title = str(row.get("title", "") or "").strip() or old_title
                 # 签后状态行(A-2): 与签前(A-1)同一格式
@@ -1177,6 +1189,25 @@ class SignWorker(QThread):
             else:
                 self.log.emit("-> %s" % self._loc_msg(msg))
 
+        # 方案 B: 激进串行
+        for idx, t in enumerate(self.targets, start=1):
+            kw = t["name"]
+            _fallback(t)
+            t1 = time.perf_counter()
+            try:
+                status, msg, risk, info = main.do_sign(
+                    self.sess, self.cfg, self.tbs, kw, stub, lang=self.lang)
+            except Exception as e:
+                status, msg, risk, info = "failed", _tr(self.lang, "log_uncaught", e), False, {}
+            elapsed = (time.perf_counter() - t1) * 1000
+
+            stats[status] = stats.get(status, 0) + 1
+            if status == "failed":
+                failures.append((kw, msg))
+            results.append((kw, status))
+            self.file_log.info("(%d/%d) [%s] %s %.0f ms", idx, total, kw, status, elapsed)
+            _render(idx, t, status, msg, info)
+
             if risk:
                 self.log.emit(_tr(self.lang, "log_risk"))
                 risk = True
@@ -1186,6 +1217,10 @@ class SignWorker(QThread):
                 self.log.emit(SEP_LINE)
                 time.sleep(random.uniform(self.cfg["min_delay"], self.cfg["max_delay"]))
 
+        self.total_wall_ms = (time.perf_counter() - self.run_t0) * 1000
+        self.file_log.info("端到端总耗时: %.2f s", self.total_wall_ms / 1000)
+        self.file_log.info("汇总: 成功 %d, 已签到 %d, 失败 %d",
+                           stats["success"], stats["signed"], stats["failed"])
         self.finished_run.emit(stats, failures, risk, results)
 
 
@@ -2717,6 +2752,9 @@ class MainWindow(QMainWindow):
                      '<span style="color:#4caf50">%d</span> already, '
                      '<span style="color:#ff5252">%d</span> failed.') % (_s, _a, _f)
         self._append_html('<span style="color:#ffffff">%s</span>' % _rich)
+        if self.sign_worker and self.sign_worker.total_wall_ms:
+            self._append_log(self.t("log_total_wall",
+                                    "%.2f s" % (self.sign_worker.total_wall_ms / 1000)))
         if failures:
             self._append_log(self.t("log_fail_detail"), "warn")
             for kw, msg in failures:
