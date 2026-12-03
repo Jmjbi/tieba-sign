@@ -1057,7 +1057,7 @@ CLOUD_AVATAR_HOSTS = (
     "tieba.baidu.com", "c.tieba.baidu.com", "tiebapic.baidu.com",
     "imgsrc.baidu.com", "hiphotos.baidu.com",
     "gimg0.baidu.com", "gimg1.baidu.com", "gimg2.baidu.com", "gimg3.baidu.com",
-    "bcebos.com",
+    "imgsa.baidu.com", "bcebos.com",
 )
 CLOUD_MIRROR_HOST = "raw.githubusercontent.com"
 
