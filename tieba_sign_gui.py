@@ -33,11 +33,11 @@ sys.path.insert(0, BASE_DIR)
 
 import main  # 复用底层签到逻辑
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QEvent, QTimer, QProcess, QModelIndex, QUrl
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QProcess, QModelIndex, QUrl
 from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QPushButton, QListWidget, QListWidgetItem, QTextEdit,
+    QLabel, QPushButton, QListWidget, QListWidgetItem, QTextBrowser,
     QMessageBox, QGroupBox, QCheckBox, QFrame, QLineEdit,
     QDialogButtonBox, QComboBox, QDialog, QFormLayout, QSplitter,
     QTreeWidget, QTreeWidgetItem, QStyle, QMenu, QFileDialog,
@@ -48,19 +48,22 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角重启按钮左侧)
-APP_VERSION = "v1.1.1"
+APP_VERSION = "v1.1.2"
 
 # ---------- 界面文案双语字典 ----------
 TRANS = {
     "zh": {
         "window_title": "贴吧自动签到",
         "help_btn": "如何切换账户",
-        "alt_hint": "Alt+点击复选框单独选定该吧",
+        "alt_hint": "Alt+点击：勾选少则全选，多则单选",
         "clear_btn": "清理缓存",
         "cloud_btn": "云端补全",
         "cloud_checking": "正在从云端补全缺失信息…",
         "cloud_done": "云端补全完成：补全描述 %s 个、头像 %s 个。",
+        "cloud_desc_list": "补全描述：%s",
+        "cloud_avatar_list": "补全头像：%s",
         "cloud_none": "云端索引中没有可补全的信息。",
+        "cloud_none_list": "仍缺少信息：%s",
         "cloud_error": "云端补全失败：%s",
         "cloud_network": "云端连接失败，请检查网络后重试。",
         "cloud_empty_list": "当前列表为空，暂无可补全的贴吧。",
@@ -70,8 +73,6 @@ TRANS = {
         "group_b": "B · 事件窗口",
         "refresh_btn": "获取贴吧信息",
         "refreshing": "刷新中…",
-        "check_all": "全选",
-        "uncheck_all": "全不选",
         "view_undone": "查看未签",
         "manage": "管理账户",
         "switch": "切换账户",
@@ -91,6 +92,8 @@ TRANS = {
         "menu_down": "向下一行",
         "menu_bottom": "移至最下方",
         "menu_browse": "去吧里逛逛",
+        "menu_new_top": "新帖置顶",
+        "menu_new_reset": "恢复顺序",
         "avatar_refresh": "重新获取头像",
         "avatar_local": "本地上传图片",
         "avatar_pick_title": "选择头像图片",
@@ -100,7 +103,6 @@ TRANS = {
         "avatar_read_fail": "[%s] 头像读取失败。",
         "desc_empty": "暂无描述",
         "desc_missing": "未获取到描述",
-        "tip_members": "会员 %s",
         "tip_threads": "帖子 %s",
         "tip_edit": "双击或按 F2 编辑描述",
         "exp": "当前经验 %s",
@@ -108,13 +110,15 @@ TRANS = {
         "badge_undone": "未签到",
         "thread_none": "无新帖子",
         "thread_delta": "较上次刷新 +%d 帖",
+        "log_new_threads": "有新帖子：%s",
+        "link_hint": "点击去逛贴吧",
         "name_suffix": "%s 吧",
         "status_done": "今日状态：%s",
         "clear_title": "清理缓存",
         "clear_body": (
             "本次清理将删除以下本地缓存：\n"
             "· 本地头像文件与头像映射；\n"
-            "· 各吧元信息缓存（会员数、帖子数、分类、头像链接等）；\n"
+            "· 各吧元信息缓存（帖子数、分类、头像链接等）；\n"
             "· 关注清单离线快照。\n\n"
             "以下内容会保留，不会被删除：\n"
             "· 账户登录凭据；\n"
@@ -154,7 +158,7 @@ TRANS = {
             "3. 校验失败会弹窗提示且不切换，需重新登录或提取 Cookie。\n\n"
             "三、勾选贴吧\n"
             "· 默认勾选全部关注吧，取消勾选即本次排除；\n"
-            "· 按住 Alt 点击某吧的复选框，可只选定该吧（其余自动取消勾选）。\n\n"
+            "· 按住 Alt 点击复选框：当前勾选不超过一半则全选所有，超过一半则只选定当前吧。\n\n"
             "四、说明\n"
             "· 内嵌浏览器为独立临时环境，不读取也不共享你本机浏览器的 Cookie；\n"
             "· 头像、描述等信息永久缓存到本机以加快加载；缺少信息的吧会在缓存加载后后台补取；\n"
@@ -270,16 +274,22 @@ TRANS = {
         "manual_verify_err": "登录校验异常：%s",
         "manual_all_done": "所选贴吧今日均已签到。",
         "placeholder_custom": "自定义名称",
+        "menu_copy": "复制",
+        "menu_copy_link": "复制链接地址",
+        "menu_select_all": "全选",
     },
     "en": {
         "window_title": "Tieba Auto Sign",
         "help_btn": "How to switch account",
-        "alt_hint": "Alt+click a checkbox to select only that forum",
+        "alt_hint": "Alt+click: all when few checked, one when many",
         "clear_btn": "Clear cache",
         "cloud_btn": "Cloud fill",
         "cloud_checking": "Fetching missing info from cloud…",
         "cloud_done": "Cloud update done: %s desc(s), %s avatar(s) filled.",
+        "cloud_desc_list": "Descriptions filled: %s",
+        "cloud_avatar_list": "Avatars filled: %s",
         "cloud_none": "No matching info in the cloud index.",
+        "cloud_none_list": "Still missing info: %s",
         "cloud_error": "Cloud update failed: %s",
         "cloud_network": "Cloud connection failed; check your network and retry.",
         "cloud_empty_list": "The list is empty; nothing to fill.",
@@ -289,8 +299,6 @@ TRANS = {
         "group_b": "B · Event log",
         "refresh_btn": "Refresh info",
         "refreshing": "Refreshing…",
-        "check_all": "Select all",
-        "uncheck_all": "Deselect all",
         "view_undone": "Undone first",
         "manage": "Manage accounts",
         "switch": "Switch account",
@@ -310,6 +318,8 @@ TRANS = {
         "menu_down": "Move down",
         "menu_bottom": "Move to bottom",
         "menu_browse": "Open forum in browser",
+        "menu_new_top": "Top new-post forums",
+        "menu_new_reset": "Restore order",
         "avatar_refresh": "Re-fetch avatar",
         "avatar_local": "Upload local image",
         "avatar_pick_title": "Choose avatar image",
@@ -319,7 +329,6 @@ TRANS = {
         "avatar_read_fail": "[%s] Failed to read avatar.",
         "desc_empty": "No description available",
         "desc_missing": "No description fetched",
-        "tip_members": "Members %s",
         "tip_threads": "Posts %s",
         "tip_edit": "Double-click or press F2 to edit",
         "exp": "Current exp %s",
@@ -327,13 +336,15 @@ TRANS = {
         "badge_undone": "Not signed",
         "thread_none": "No new posts",
         "thread_delta": "+%d posts since last refresh",
+        "log_new_threads": "New posts: %s",
+        "link_hint": "Click to open the forum",
         "name_suffix": "%s",
         "status_done": "Today: %s",
         "clear_title": "Clear cache",
         "clear_body": (
             "This will delete the following local cache:\n"
             "· Avatar files and avatar mapping;\n"
-            "· Per-forum meta cache (members, posts, category, avatar link, etc.);\n"
+            "· Per-forum meta cache (posts, category, avatar link, etc.);\n"
             "· Offline snapshot of the followed-forum list.\n\n"
             "The following will be kept:\n"
             "· Account credentials;\n"
@@ -373,7 +384,7 @@ TRANS = {
             "3. If verification fails, a prompt appears and the switch is aborted; log in or re-extract the Cookie.\n\n"
             "3. Select forums\n"
             "· All followed forums are checked by default; uncheck to exclude them this run;\n"
-            "· Hold Alt and click a forum's checkbox to select only that forum (others are unchecked automatically).\n\n"
+            "· Hold Alt and click a checkbox: select all when checked ≤ half, otherwise keep only the current forum.\n\n"
             "4. Notes\n"
             "· The embedded browser is an isolated temporary environment; it does not read or share your desktop browser's Cookie;\n"
             "· Avatars, descriptions and other info are cached locally for faster loading; forums missing info are fetched in the background after cache load;\n"
@@ -489,6 +500,9 @@ TRANS = {
         "manual_verify_err": "Verification error: %s",
         "manual_all_done": "All selected forums already signed today.",
         "placeholder_custom": "Custom name",
+        "menu_copy": "Copy",
+        "menu_copy_link": "Copy Link Location",
+        "menu_select_all": "Select All",
     },
 }
 
@@ -681,7 +695,7 @@ class ForumRow(QFrame):
     context_requested = Signal(object, object)  # row, 全局坐标(排序菜单)
     avatar_requested = Signal(object, object)  # row, 全局坐标(头像菜单)
 
-    def __init__(self, name, avatar="", desc="", members="", threads="",
+    def __init__(self, name, avatar="", desc="", threads="",
                  category="", exp="", level="", title="", thread_delta=None,
                  desc_en="", category_en="", lang="zh", parent=None):
         super().__init__(parent)
@@ -693,7 +707,6 @@ class ForumRow(QFrame):
         self.category_en = category_en or ""
         self.default_desc = desc or ""
         self.avatar_path = avatar or ""
-        self.members = members
         self.threads = threads
         self.exp = exp
         self.level = level
@@ -716,6 +729,15 @@ class ForumRow(QFrame):
         self.avatar_label.setScaledContents(True)
         self.avatar_label.installEventFilter(self)
         lay.addWidget(self.avatar_label)
+
+        # 新帖角标: 叠加在头像右上角, 仅较上次刷新有新增帖数时显示
+        self.badge_thread = QLabel(self.avatar_label)
+        self.badge_thread.setFixedSize(30, 16)
+        self.badge_thread.setAlignment(Qt.AlignCenter)
+        self.badge_thread.setStyleSheet(
+            "QLabel { border-radius: 8px; font-size: 9pt; font-weight: bold;"
+            " background: #ffb74d; color: #3d2700; }")
+        self.badge_thread.hide()
 
         lay.addWidget(_vline())
 
@@ -766,6 +788,7 @@ class ForumRow(QFrame):
         self.check.setChecked(True)
         self._refresh_desc()
         self.set_avatar(avatar)
+        self._refresh_thread_badge()
 
     # ---------- 描述编辑 ----------
     def _cur_default_desc(self) -> str:
@@ -778,8 +801,8 @@ class ForumRow(QFrame):
         return main.load_custom_desc(self.name) or self._cur_default_desc()
 
     def _has_other_info(self) -> bool:
-        """除描述外是否已取到其他元信息(头像/人数/帖子/分类)。"""
-        return bool(self.avatar_path or self.members or self.threads
+        """除描述外是否已取到其他元信息(头像/帖子/分类)。"""
+        return bool(self.avatar_path or self.threads
                     or self.category_zh or self.category_en)
 
     def _desc_placeholder(self) -> str:
@@ -789,8 +812,6 @@ class ForumRow(QFrame):
     def _refresh_desc(self):
         self.desc_label.setText(self._current_desc() or self._desc_placeholder())
         tip = []
-        if self.members:
-            tip.append(_tr(self.lang, "tip_members", self.members))
         if self.threads:
             tip.append(_tr(self.lang, "tip_threads", self.threads))
         if self._cur_category():
@@ -807,7 +828,7 @@ class ForumRow(QFrame):
         if obj is self.avatar_label and event.type() == QEvent.ContextMenu:
             self.avatar_requested.emit(self, event.globalPos())
             return True
-        # Alt + 点击复选框: 单独选定该吧。修饰键同时取事件携带值与全局键盘状态,
+        # Alt + 点击复选框: 触发全选/单选切换(逻辑见主窗口 _on_alt_select)。修饰键同时取事件携带值与全局键盘状态,
         # 避免个别鼠标事件里 Alt 状态丢失导致断触; 命中后拦截 press/release,
         # 阻止复选框自身再切换状态干扰选定结果。
         if hasattr(self, "check") and obj is self.check \
@@ -869,6 +890,18 @@ class ForumRow(QFrame):
         if self.thread_delta > 0:
             return _tr(self.lang, "thread_delta", self.thread_delta)
         return _tr(self.lang, "thread_none")
+
+    def _refresh_thread_badge(self):
+        """头像右上角常驻 +N 角标; 无基准或无新增时隐藏。"""
+        delta = self.thread_delta
+        if delta is not None and delta > 0:
+            badge_txt = "99+" if delta > 99 else "+%d" % delta
+            self.badge_thread.setText(badge_txt)
+            self.badge_thread.move(self.avatar_label.width() - self.badge_thread.width(), 0)
+            self.badge_thread.show()
+            self.badge_thread.raise_()
+        else:
+            self.badge_thread.hide()
 
     def _refresh_name_tooltip(self):
         lines = [_tr(self.lang, "name_suffix", self.name)]
@@ -981,28 +1014,29 @@ class FetchWorker(QThread):
 
             # 上次快照作为兜底: 本次联网未取到的字段沿用旧缓存
             snap = {f["name"]: f for f in main.load_list_snapshot()}
+            # 元信息缓存一次性读入内存, 逐吧查/改内存对象, 结束后统一回写, 避免逐吧全量读写盘
+            meta_mp = main.load_meta_cache()
+            # 头像映射同样一次性读入内存, 结束后统一回写
+            avatar_mp = main.load_avatar_meta()
             missing_info = []
             for f in forums:
                 # 元信息/头像均为永久缓存: 命中本地缓存直接复用, 未命中才联网补取
-                meta = main.fetch_forum_meta(sess, f["name"])
+                meta = main.fetch_forum_meta(sess, f["name"], meta_mp=meta_mp)
                 meta["name"] = f["name"]
                 main.localize_meta(meta, self.lang, sess)
-                f["desc"] = meta["desc"]
+                f["desc"] = meta.get("desc", "")
                 f["desc_en"] = meta.get("desc_en", "")
-                f["members"] = meta["members"]
-                f["threads"] = meta["threads"]
-                f["category"] = meta["category"]
+                f["threads"] = meta.get("threads", "")
+                f["category"] = meta.get("category", "")
                 f["category_en"] = meta.get("category_en", "")
                 f["avatar"] = main.ensure_avatar(
-                    sess, f["name"], meta["fpic"], stub) or ""
+                    sess, f["name"], meta["fpic"], stub, avatar_mp=avatar_mp) or ""
 
                 old = snap.get(f["name"], {})
                 if not f["desc"] and old.get("desc"):
                     f["desc"] = old["desc"]
                 if not f["desc_en"] and old.get("desc_en"):
                     f["desc_en"] = old["desc_en"]
-                if not f["members"] and old.get("members"):
-                    f["members"] = old["members"]
                 if not f["threads"] and old.get("threads"):
                     f["threads"] = old["threads"]
                 if not f["category"] and old.get("category"):
@@ -1019,11 +1053,19 @@ class FetchWorker(QThread):
                 if not str(f.get("title", "")).strip() and old.get("title"):
                     f["title"] = old["title"]
 
+                # 签前经验/等级/称号写入永久元信息缓存, 供签到日志签前/签后对比兜底
+                entry = meta_mp.setdefault(f["name"], {})
+                entry["exp"] = f.get("exp", "")
+                entry["level"] = f.get("level", "")
+                entry["title"] = f.get("title", "")
+
                 # 信息缺失以头像为准: 未取到头像(描述等其他字段缺失误并入)列入名单
                 if not f["avatar"]:
                     missing_info.append(f["name"])
 
             main.save_list_snapshot(forums)
+            main.save_meta_cache(meta_mp)
+            main.save_avatar_meta(avatar_mp)
             self.forums_ready.emit({"forums": forums,
                                     "missing_info": missing_info})
         except Exception as e:
@@ -1063,23 +1105,9 @@ class SignWorker(QThread):
             return main.translate_text(msg, "en")
         return msg
 
-    def _refresh_one(self, kw: str, retries: int = 2) -> dict:
-        """重拉关注列表, 返回该吧最新的 exp/level/title; 失败重试, 静默不回传日志。"""
-        silent = _LogStub(lambda m: None)
-        for attempt in range(retries):
-            try:
-                for row in main.fetch_followed(self.sess, silent):
-                    if row["name"] == kw:
-                        return row
-            except Exception:
-                pass
-            if attempt < retries - 1:
-                time.sleep(1.0)
-        return {}
-
     @staticmethod
     def _estimate_exp(old_exp, bonus) -> str:
-        """重拉未取到经验时, 用签前累计经验 + 本次签到增量估算签后经验。"""
+        """用签前累计经验 + 本次签到增量估算签后经验。"""
         try:
             return str(int(str(old_exp).strip()) + int(str(bonus).strip()))
         except Exception:
@@ -1092,9 +1120,14 @@ class SignWorker(QThread):
         risk = False
         stub = _LogStub(lambda m: self.log.emit(m))
         total = len(self.targets)
+        latest_map = None  # 签后重拉的整份列表缓存, 整轮惰性拉取一次复用
 
         for idx, t in enumerate(self.targets, start=1):
             kw = t["name"]
+            # 本次列表未取到经验/等级/称号时, 用永久缓存中的签前记录兜底, 保证签前/签后对比有基准
+            for _k in ("exp", "level", "title"):
+                if not str(t.get(_k, "")).strip():
+                    t[_k] = main.get_cached_exp(kw).get(_k, "")
             self.progress.emit(_tr(self.lang, "log_progress", idx, total, kw))
 
             # 签前状态行(A-1): 取本次获取列表时缓存的等级/经验/称号; 吧名仅在此行输出一次
@@ -1114,21 +1147,24 @@ class SignWorker(QThread):
 
             if status == "success":
                 bonus = str(info.get("sign_bonus_point", "") or "").strip()
-                self.log.emit(_tr(self.lang, "log_updating"))
-                # 稍候等服务端经验入账, 再重拉该吧最新等级/经验; 重拉失败按增量兜底估算
-                time.sleep(0.8)
-                latest = self._refresh_one(kw)
                 old_lv = str(t.get("level", "") or "").strip()
-                new_lv = str(latest.get("level", "") or old_lv).strip()
-                latest_exp = str(latest.get("exp", "") or "").strip()
-                exp = latest_exp or self._estimate_exp(t.get("exp", ""), bonus)
-                title = latest.get("title", "") or t.get("title", "")
-                upgraded = bool(old_lv) and bool(new_lv) and new_lv != old_lv
-
-                if upgraded:
-                    self.log.emit(_tr(self.lang, "log_upgrade", old_lv, new_lv))
-                # 签后状态行(A-2): 与签前(A-1)同一格式, 数值为签后最新值
-                self.log.emit(self._status_parts(exp, new_lv, title))
+                old_title = str(t.get("title", "") or "").strip()
+                # 签后优先取服务端最新经验/等级/称号: 整轮惰性重拉一次整份列表并复用;
+                # 重拉失败或缺字段时退回「签前值 + 本次增量」估算, 等级/称号沿用签前。
+                if latest_map is None:
+                    latest_map = {}
+                    try:
+                        latest_map = {r["name"]: r
+                                      for r in main.fetch_followed(self.sess, stub)}
+                    except Exception:
+                        latest_map = {}
+                row = latest_map.get(kw, {})
+                new_exp = (str(row.get("exp", "") or "").strip()
+                           or self._estimate_exp(t.get("exp", ""), bonus))
+                new_lv = str(row.get("level", "") or "").strip() or old_lv
+                new_title = str(row.get("title", "") or "").strip() or old_title
+                # 签后状态行(A-2): 与签前(A-1)同一格式
+                self.log.emit(self._status_parts(new_exp, new_lv, new_title))
 
                 cont = str(info.get("cont_sign_num", "") or "").strip()
                 bonus_txt = "+%s" % bonus if bonus else "-"
@@ -1252,8 +1288,11 @@ class MainWindow(QMainWindow):
         self._quit_clicks = 0       # 未完成时退出按钮点击计数(三击退出)
         self._auto_run = False      # 本次是否由自动签到触发(结束后弹倒计时退出框)
         self._forum_names = set()    # 当前列表吧名, 用于日志中把吧名标白
-        self._toggle_mode = "uncheck"  # 勾选切换取向: uncheck=下次清空 / check=下次全选
+        # 全选/全不选逻辑态覆盖: None=各行以控件实际状态为准; True/False=逻辑上整体选中/未选,
+        # 可视区外的勾选框暂不刷新视觉, 滚动进入视野时再补绘, 以此缓解批量绘制压力。
+        self._select_all_override = None
         self._undone_view = False      # 是否处于"未签置顶"临时视图(仅内存)
+        self._new_view = False         # 是否处于"新帖置顶"临时视图(仅内存)
         self._preserved_order = None   # 临时视图前的原始顺序(吧名列表)
         self._build_ui()
         self._load_snapshot_then_refresh()
@@ -1297,9 +1336,6 @@ class MainWindow(QMainWindow):
         self.btn_restart.setFixedSize(32, 32)
         self.btn_restart.setStyleSheet("QPushButton { border: none; background: transparent; }")
         topbar.addWidget(self.btn_restart)
-        self.btn_cloud = QPushButton(self.t("cloud_btn"))
-        self.btn_cloud.setMinimumHeight(32)
-        topbar.addWidget(self.btn_cloud)
         self.btn_clear = QPushButton(self.t("clear_btn"))
         topbar.addWidget(self.btn_clear)
         self.btn_auto = QPushButton(self.t("auto_off"))
@@ -1315,7 +1351,7 @@ class MainWindow(QMainWindow):
         # A 板块（左）：关注的吧
         self.group_a = QGroupBox(self.t("group_a"))
         va = QVBoxLayout(self.group_a)
-        # 两行三列: 列1 获取贴吧信息独占两行(大按钮); 列2 上全不选/下全选;
+        # 两行三列: 列1 获取贴吧信息独占两行(大按钮); 列2 上云端补全/下查看未签;
         # 列3 上管理账户/下切换账户
         grid = QGridLayout()
         grid.setSpacing(6)
@@ -1327,17 +1363,16 @@ class MainWindow(QMainWindow):
             " font-size: 13pt; font-weight: bold; }"
             "#btn_refresh:disabled { border: 2px solid #3b82f6; color: #9aa0ab; }"
         )
+        self.btn_cloud = QPushButton(self.t("cloud_btn"))
         self.btn_view_undone = QPushButton(self.t("view_undone"))
-        self.btn_toggle_check = QPushButton(self.t("uncheck_all"))
         self.btn_manage = QPushButton(self.t("manage"))
         self.btn_switch = QPushButton(self.t("switch"))
-        for b in (self.btn_view_undone, self.btn_toggle_check,
-                  self.btn_manage, self.btn_switch):
+        for b in (self.btn_cloud, self.btn_view_undone, self.btn_manage, self.btn_switch):
             b.setMinimumHeight(32)
         self.btn_refresh.setMinimumHeight(56)
         grid.addWidget(self.btn_refresh, 0, 0, 2, 1)
-        grid.addWidget(self.btn_view_undone, 0, 1)
-        grid.addWidget(self.btn_toggle_check, 1, 1)
+        grid.addWidget(self.btn_cloud, 0, 1)
+        grid.addWidget(self.btn_view_undone, 1, 1)
         grid.addWidget(self.btn_manage, 0, 2)
         grid.addWidget(self.btn_switch, 1, 2)
         grid.setColumnStretch(0, 2)
@@ -1351,6 +1386,7 @@ class MainWindow(QMainWindow):
         self.lw.setAcceptDrops(True)
         self.lw.setDefaultDropAction(Qt.MoveAction)
         self.lw.model().rowsMoved.connect(lambda *a: self._save_order())
+        self.lw.verticalScrollBar().valueChanged.connect(lambda *_: self._sync_visible_checks())
         va.addWidget(self.lw, 1)
 
         self.btn_start = QPushButton(self.t("start"))
@@ -1361,8 +1397,14 @@ class MainWindow(QMainWindow):
         # B 板块（右）：事件窗口
         self.group_b = QGroupBox(self.t("group_b"))
         vb = QVBoxLayout(self.group_b)
-        self.log_view = QTextEdit()
+        self.log_view = QTextBrowser()
         self.log_view.setReadOnly(True)
+        # 外部链接一律交给系统默认浏览器打开, QTextBrowser 不做内部导航;
+        # 否则点击日志贴吧链接后文档被 setSource 到外部 URL, 历史记录会被清空。
+        self.log_view.setOpenExternalLinks(True)
+        self.log_view.anchorClicked.connect(self._on_log_link)
+        self.log_view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.log_view.customContextMenuRequested.connect(self._on_log_context_menu)
         vb.addWidget(self.log_view, 1)
         self.btn_quit = QPushButton(self.t("quit"))
         self.btn_quit.setMinimumHeight(36)
@@ -1388,7 +1430,6 @@ class MainWindow(QMainWindow):
         root.addLayout(status_row)
 
         self.btn_refresh.clicked.connect(self.on_refresh)
-        self.btn_toggle_check.clicked.connect(self._on_toggle_check)
         self.btn_view_undone.clicked.connect(self._on_view_undone)
         self.btn_clear.clicked.connect(self.on_clear_cache)
         self.btn_cloud.clicked.connect(self.on_cloud_fill)
@@ -1420,6 +1461,7 @@ class MainWindow(QMainWindow):
 
     def _populate(self, forums):
         self.lw.clear()
+        self._select_all_override = None
         self._forum_names = set()
         by_name = {}
         for f in forums:
@@ -1428,10 +1470,14 @@ class MainWindow(QMainWindow):
             self._forum_names.add(name)
         order = main.load_order()
         order_index = {n: i for i, n in enumerate(order)}
-        # 主键: 信息完整度(有头像 > 有描述 > 其他), 信息完整的整体靠前;
-        # 次键: 同一完整度分组内沿用用户拖拽保存的顺序, 新贴吧排在同组老项之后
+        if not self.cache:
+            self.cache = main.load_cache()
+        # 主键: 未签到临时置顶(仅本次展示, 不写入长期排序缓存);
+        # 次键: 信息完整度(有头像 > 有描述 > 其他);
+        # 末键: 同一分组内沿用用户拖拽保存的顺序, 新贴吧排在同组老项之后
         names = list(by_name.keys())
-        names.sort(key=lambda n: (-self._completeness(by_name[n]),
+        names.sort(key=lambda n: (0 if not main.is_done_today(self.cache, n) else 1,
+                                  -self._completeness(by_name[n]),
                                   order_index.get(n, len(order))))
         for name in names:
             f = by_name[name]
@@ -1441,7 +1487,6 @@ class MainWindow(QMainWindow):
                 name,
                 avatar=f.get("avatar", ""),
                 desc=f.get("desc", ""),
-                members=f.get("members", ""),
                 threads=f.get("threads", ""),
                 category=f.get("category", ""),
                 exp=f.get("exp", ""),
@@ -1458,17 +1503,39 @@ class MainWindow(QMainWindow):
             row.alt_selected.connect(self._on_alt_select)
             row.context_requested.connect(self._show_row_menu)
             row.avatar_requested.connect(self._show_avatar_menu)
-            row.check.toggled.connect(lambda *_: self._refresh_check_toggle_btn())
+            row.check.clicked.connect(self._on_manual_toggle)
         self._undone_view = False
         self._preserved_order = None
         self._refresh_done_hints()
-        self._refresh_check_toggle_btn()
 
     def _on_alt_select(self, row):
-        """Alt+点击某吧复选框: 仅勾选该吧, 其余取消。"""
-        self._set_all(False)
-        if row:
-            row.check.setChecked(True)
+        """Alt+点击复选框: 勾选数不超过总数一半则全选所有; 超过一半则仅选定当前吧。"""
+        total = self.lw.count()
+        if total == 0:
+            return
+        checked = 0
+        for i in range(total):
+            r = self.lw.itemWidget(self.lw.item(i))
+            if r and self._row_checked(r):
+                checked += 1
+        # 批量切换期间合并重绘并屏蔽逐行信号, 避免逐行刷新排队造成粘滞卡顿。
+        self.lw.setUpdatesEnabled(False)
+        try:
+            if checked * 2 <= total:
+                self._set_all(True)
+            else:
+                # 单选: 退出整体覆盖, 各行控件刷成"仅当前行选中"。
+                self._select_all_override = None
+                for i in range(total):
+                    r = self.lw.itemWidget(self.lw.item(i))
+                    if r:
+                        target = r is row
+                        if r.check.isChecked() != target:
+                            r.check.blockSignals(True)
+                            r.check.setChecked(target)
+                            r.check.blockSignals(False)
+        finally:
+            self.lw.setUpdatesEnabled(True)
 
     def _row_index(self, row) -> int:
         for i in range(self.lw.count()):
@@ -1488,6 +1555,8 @@ class MainWindow(QMainWindow):
         act_down = menu.addAction(self.t("menu_down"))
         act_bottom = menu.addAction(self.t("menu_bottom"))
         menu.addSeparator()
+        act_new = menu.addAction(self.t("menu_new_reset" if self._new_view else "menu_new_top"))
+        menu.addSeparator()
         act_browse = menu.addAction(self.t("menu_browse"))
         act_top.setEnabled(idx > 0)
         act_up.setEnabled(idx > 0)
@@ -1502,6 +1571,8 @@ class MainWindow(QMainWindow):
             self._move_row_to(row, "down")
         elif chosen is act_bottom:
             self._move_row_to(row, "bottom")
+        elif chosen is act_new:
+            self._on_view_new_threads()
         elif chosen is act_browse:
             self._open_forum(row)
 
@@ -1512,6 +1583,29 @@ class MainWindow(QMainWindow):
             return
         url = "https://tieba.baidu.com/f?kw=" + urllib.parse.quote(name)
         QDesktopServices.openUrl(QUrl(url))
+
+    def _on_log_link(self, url):
+        """日志贴吧链接已由 setOpenExternalLinks 交给系统默认浏览器打开;
+        此处不再重复打开, 也不触发 QTextBrowser 内部导航, 避免历史记录被清空。"""
+        return
+
+    def _on_log_context_menu(self, pos):
+        """复用 QTextBrowser 内置右键菜单, 仅把标准动作文案换成本机语言, 功能与结构保持不变。"""
+        menu = self.log_view.createStandardContextMenu(pos)
+        labels = {
+            "copy": self.t("menu_copy"),
+            "copy link location": self.t("menu_copy_link"),
+            "select all": self.t("menu_select_all"),
+        }
+        for act in menu.actions():
+            text = act.text()
+            if not text:
+                continue
+            base, sep, suffix = text.partition("\t")
+            key = base.strip().lower()
+            if key in labels:
+                act.setText(labels[key] + (sep + suffix if sep else ""))
+        menu.exec_(self.log_view.viewport().mapToGlobal(pos))
 
     def _show_avatar_menu(self, row, pos):
         """头像区域右键: 重新联网获取头像, 或本地选图上传。"""
@@ -1595,32 +1689,52 @@ class MainWindow(QMainWindow):
         model.moveRow(QModelIndex(), idx, QModelIndex(), dst)
         self._save_order()
 
+    def _visible_row_range(self, margin: int = 0):
+        """返回当前可视行索引区间(上下各外扩 margin 行), 供懒绘制圈定需要补绘的范围。"""
+        total = self.lw.count()
+        if total == 0:
+            return 0, -1
+        vp = self.lw.viewport()
+        top = self.lw.indexAt(QPoint(0, 0))
+        bottom = self.lw.indexAt(QPoint(0, max(0, vp.height() - 1)))
+        lo = top.row() if top.isValid() else 0
+        hi = bottom.row() if bottom.isValid() else total - 1
+        lo = max(0, lo - margin)
+        hi = min(total - 1, hi + margin)
+        return lo, hi
+
+    def _row_checked(self, row) -> bool:
+        """逻辑判定该行是否选中: 存在全选覆盖时以覆盖态为准, 否则取控件实际状态。"""
+        if self._select_all_override is not None:
+            return self._select_all_override
+        return row.check.isChecked()
+
+    def _on_manual_toggle(self):
+        self._select_all_override = None
+
+    def _sync_visible_checks(self):
+        if self._select_all_override is None:
+            return
+        target = self._select_all_override
+        lo, hi = self._visible_row_range(0)
+        for i in range(lo, hi + 1):
+            row = self.lw.itemWidget(self.lw.item(i))
+            if row and row.check.isChecked() != target:
+                row.check.blockSignals(True)
+                row.check.setChecked(target)
+                row.check.blockSignals(False)
+
     def _set_all(self, checked):
+        self._select_all_override = checked
+        lo, hi = self._visible_row_range(0)
         for i in range(self.lw.count()):
             row = self.lw.itemWidget(self.lw.item(i))
-            if row:
+            if not row:
+                continue
+            if lo <= i <= hi and row.check.isChecked() != checked:
+                row.check.blockSignals(True)
                 row.check.setChecked(checked)
-
-    def _refresh_check_toggle_btn(self):
-        """按当前勾选比例刷新切换按钮: 无选中->显示全选, 全选中->显示全不选,
-        部分选中保持原取向。"""
-        total = self.lw.count()
-        checked = 0
-        for i in range(total):
-            row = self.lw.itemWidget(self.lw.item(i))
-            if row and row.check.isChecked():
-                checked += 1
-        if total and checked == 0:
-            self._toggle_mode = "check"
-        elif total and checked == total:
-            self._toggle_mode = "uncheck"
-        self.btn_toggle_check.setText(
-            self.t("check_all") if self._toggle_mode == "check"
-            else self.t("uncheck_all"))
-
-    def _on_toggle_check(self):
-        """全选 / 全不选交替切换。"""
-        self._set_all(self._toggle_mode != "uncheck")
+                row.check.blockSignals(False)
 
     def _reorder_by_names(self, order_names):
         """按给定吧名顺序重排行(仅模型移动, 不拆控件, 不写盘)。"""
@@ -1639,17 +1753,24 @@ class MainWindow(QMainWindow):
             dst = new_pos if new_pos < cur else new_pos + 1
             model.moveRow(QModelIndex(), cur, QModelIndex(), dst)
 
+    def _exit_temp_view(self):
+        """退出任一临时置顶视图, 还原进入前的原始顺序。"""
+        if (self._undone_view or self._new_view) and self._preserved_order:
+            self._reorder_by_names(self._preserved_order)
+        self._undone_view = False
+        self._new_view = False
+
     def _on_view_undone(self):
         """临时把未签到贴吧置顶(仅本次运行内存排序, 不写入用户自定顺序,
         重启后消失); 再次点击恢复原序。"""
         if self._undone_view:
-            if self._preserved_order:
-                self._reorder_by_names(self._preserved_order)
-            self._undone_view = False
+            self._exit_temp_view()
             return
         total = self.lw.count()
         if total == 0:
             return
+        if self._new_view:
+            self._exit_temp_view()
         if not self.cache:
             self.cache = main.load_cache()
         self._preserved_order = [self.lw.item(i).data(Qt.UserRole)
@@ -1665,12 +1786,37 @@ class MainWindow(QMainWindow):
         self._reorder_by_names(undone + done)
         self._undone_view = True
 
+    def _on_view_new_threads(self):
+        """临时把有新帖子的贴吧置顶(内存临时视图, 不写盘); 再次点击恢复原序。"""
+        if self._new_view:
+            self._exit_temp_view()
+            return
+        total = self.lw.count()
+        if total == 0:
+            return
+        if self._undone_view:
+            self._exit_temp_view()
+        self._preserved_order = [self.lw.item(i).data(Qt.UserRole)
+                                 for i in range(total)]
+        new, rest = [], []
+        for i in range(total):
+            item = self.lw.item(i)
+            row = self.lw.itemWidget(item)
+            name = item.data(Qt.UserRole)
+            delta = getattr(row, "thread_delta", None) if row else None
+            (new if isinstance(delta, (int, float)) and delta > 0 else rest).append(name)
+        if not new:
+            self._append_log(self.t("thread_none"), "green")
+            return
+        self._reorder_by_names(new + rest)
+        self._new_view = True
+
     def _checked_targets(self):
         out = []
         for i in range(self.lw.count()):
             item = self.lw.item(i)
             row = self.lw.itemWidget(item)
-            if row and row.check.isChecked():
+            if row and self._row_checked(row):
                 out.append({
                     "name": item.data(Qt.UserRole),
                     "exp": row.exp,
@@ -1680,8 +1826,8 @@ class MainWindow(QMainWindow):
         return out
 
     def _save_order(self):
-        if self._undone_view:
-            return  # 未签置顶为内存临时视图, 不写入用户自定排序
+        if self._undone_view or self._new_view:
+            return  # 临时置顶视图仅内存, 不写入用户自定排序
         order = []
         for i in range(self.lw.count()):
             order.append(self.lw.item(i).data(Qt.UserRole))
@@ -1702,16 +1848,16 @@ class MainWindow(QMainWindow):
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     def _name_color(self, name: str) -> str:
-        """吧名配色: 今日已签到绿, 未签到白。"""
+        """吧名配色: 今日已签到绿, 未签到橙。"""
         try:
             done = main.is_done_today(self.cache, name)
         except Exception:
             done = False
-        return "#4caf50" if done else "#ffffff"
+        return "#4caf50" if done else "#ffb74d"
 
-    def _render_log_html(self, text: str, count_color: str = "#ffffff") -> str:
-        """日志行 HTML: 正文白; 吧名按签到状态(已签绿/未签白); 经验段整体白;
-        Lv 等级与称号同等级色; 其余数字用 count_color。"""
+    def _render_log_html(self, text: str, count_color: str = "#ffffff", link_names=None) -> str:
+        """日志行 HTML: 正文白; 吧名按签到状态(已签绿/未签橙); 经验段整体白;
+        Lv 等级与称号同等级色; 其余数字用 count_color。link_names 内的吧名输出为可点击链接。"""
         names = sorted((n for n in self._forum_names if n), key=len, reverse=True)
         stash = []
 
@@ -1727,10 +1873,18 @@ class MainWindow(QMainWindow):
         s = re.sub(r"\[([^\[\]]+)\]", _bracket, text)
 
         # 2) 已知吧名(顿号分隔列表)按状态上色, 最长优先避免短名误伤
+        link_names = link_names or set()
         for n in names:
             c = self._name_color(n)
-            s = s.replace(n, keep('<span style="color:%s">%s</span>'
-                                  % (c, self._escape_html(n))))
+            if n in link_names:
+                url = "https://tieba.baidu.com/f?kw=" + urllib.parse.quote(n)
+                frag = keep(
+                    '<a href="%s" title="%s" style="color:%s;text-decoration:underline">%s</a>'
+                    % (url, self._escape_html(self.t("link_hint")), c, self._escape_html(n)))
+            else:
+                frag = keep('<span style="color:%s">%s</span>'
+                            % (c, self._escape_html(n)))
+            s = s.replace(n, frag)
 
         # 3) 经验进度 a/b 整体标白(含斜杠)
         def _exp(m):
@@ -1763,7 +1917,7 @@ class MainWindow(QMainWindow):
                 html = html.replace("\x00%s\x00" % chr(ord("a") + i), frag)
         return '<span style="color:#ffffff">%s</span>' % html
 
-    def _append_log(self, text, level="normal", count_color="#ffffff"):
+    def _append_log(self, text, level="normal", count_color="#ffffff", link_names=None):
         if text == SEP_LINE:
             level = "white"
         cursor = self.log_view.textCursor()
@@ -1782,7 +1936,7 @@ class MainWindow(QMainWindow):
             cursor.insertText(text + "\n", fmt)
         else:
             # normal / warn 均走富文本: 正文白色, 吧名/等级/经验/数字分段上色
-            cursor.insertHtml(self._render_log_html(text, count_color) + "<br>")
+            cursor.insertHtml(self._render_log_html(text, count_color, link_names) + "<br>")
         self.log_view.setTextCursor(cursor)
         self.log_view.ensureCursorVisible()
 
@@ -2222,8 +2376,30 @@ class MainWindow(QMainWindow):
         n_avatar = len(stats.get("avatar", []))
         if n_desc or n_avatar:
             self._append_log(self.t("cloud_done", n_desc, n_avatar), "green")
+            if n_desc:
+                self._append_log(self.t("cloud_desc_list",
+                                        self.t("join_sep").join(stats["desc"])))
+            if n_avatar:
+                self._append_log(self.t("cloud_avatar_list",
+                                        self.t("join_sep").join(stats["avatar"])))
         else:
             self._append_log(self.t("cloud_none"), "warn")
+            missing = []
+            for f in forums:
+                if not isinstance(f, dict):
+                    continue
+                name = f.get("name")
+                if not name:
+                    continue
+                no_avatar = not str(f.get("avatar", "")).strip()
+                desc = f.get("desc_en") if self.lang == "en" else f.get("desc")
+                custom = main.load_custom_desc(name)
+                no_desc = not (str(custom or "").strip() or str(desc or "").strip())
+                if no_avatar or no_desc:
+                    missing.append(name)
+            if missing:
+                self._append_log(self.t("cloud_none_list",
+                                        self.t("join_sep").join(missing)))
 
     def _on_cloud_failed(self, msg):
         self.btn_cloud.setEnabled(True)
@@ -2349,6 +2525,18 @@ class MainWindow(QMainWindow):
         self._append_log(self.t("log_fetched2", len(forums)), count_color="#ffb74d")
         if missing_info:
             self._append_log(self.t("log_missing_info", self.t("join_sep").join(missing_info)), "warn")
+        new_threads = []
+        link_names = set()
+        for f in forums:
+            if isinstance(f, dict):
+                d = f.get("thread_delta")
+                if isinstance(d, (int, float)) and d > 0:
+                    new_threads.append("%s +%d" % (f.get("name"), d))
+                    link_names.add(f.get("name"))
+        if new_threads:
+            self._append_log(self.t("log_new_threads",
+                                    self.t("join_sep").join(new_threads)),
+                             count_color="#ffb74d", link_names=link_names)
 
     def _on_fetch_failed(self, msg):
         self.btn_refresh.setEnabled(True)
@@ -2503,7 +2691,6 @@ class MainWindow(QMainWindow):
         self.btn_start.setEnabled(not busy)
         self.btn_refresh.setEnabled(not busy)
         self.btn_view_undone.setEnabled(not busy)
-        self.btn_toggle_check.setEnabled(not busy)
 
     def _on_sign_done(self, stats, failures, risk, results):
         self._set_busy(False)

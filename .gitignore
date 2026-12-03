@@ -44,3 +44,9 @@ env/
 .idea/
 Thumbs.db
 desktop.ini
+
+# ===== 本地探针 / 临时日志 / 备份（不对外）=====
+*.log
+verify_openlinks.py
+verify_startup.py
+backup_before_openlinks/

@@ -187,7 +187,7 @@ def save_avatar_meta(meta: dict) -> None:
         pass
 
 
-# ---------- 贴吧元信息永久缓存(描述/会员数/帖子数/分类/头像链接, 按吧名落盘) ----------
+# ---------- 贴吧元信息永久缓存(描述/帖子数/分类/头像链接, 按吧名落盘) ----------
 def load_meta_cache() -> dict:
     if not os.path.exists(_meta_path()):
         return {}
@@ -214,6 +214,18 @@ def get_cached_meta(name: str):
         return None
     meta = load_meta_cache().get(name)
     return meta if isinstance(meta, dict) else None
+
+
+def get_cached_exp(name: str) -> dict:
+    """从永久元信息缓存读取该吧上次持久化的签前经验/等级/称号; 缺失返回空结构。
+
+    供签到日志在本次联网未取到经验时做签前/签后对比兜底。
+    """
+    meta = get_cached_meta(name)
+    if not isinstance(meta, dict):
+        return {}
+    return {"exp": meta.get("exp", ""), "level": meta.get("level", ""),
+            "title": meta.get("title", "")}
 
 
 # ---------- 各吧总帖子数基准(永久缓存, 用于悬停对比新增帖数; 不按日期失效) ----------
@@ -289,8 +301,8 @@ _translate_session = None
 def _get_translate_session() -> requests.Session:
     """翻译用独立会话: 不复用贴吧登录 Cookie。
 
-    代理默认跟随系统环境变量; 如需手动指定可设置环境变量
-    TRANSLATE_PROXY; 代理不可用时 translate_text 会回退中文原文, 不影响主流程。
+    Google 翻译端点在本机网络需走本地代理(默认 127.0.0.1:7890, 可用环境变量
+    TRANSLATE_PROXY 覆盖); 代理不可用时 translate_text 会回退中文原文, 不影响主流程。
     """
     global _translate_session
     if _translate_session is None:
@@ -487,7 +499,7 @@ def purge_pending_cache() -> dict:
 
 # ---------- 关注清单快照(上次刷新的吧名 + 元信息, 供启动离线先显示) ----------
 SNAPSHOT_FIELDS = ("name", "exp", "level", "title", "desc", "desc_en",
-                   "members", "threads", "category", "category_en", "avatar")
+                   "threads", "category", "category_en", "avatar")
 
 
 def load_list_snapshot() -> list:
@@ -549,13 +561,41 @@ def get_cached_avatar(name: str):
     return None
 
 
-def fetch_forum_meta(sess: requests.Session, name: str) -> dict:
-    """取头像直链/描述/会员数/帖子数/分类; 优先本地永久缓存, 未命中再联网并回写。"""
-    cached = get_cached_meta(name)
+def _fetch_thread_num(sess: requests.Session, name: str):
+    """联网取最新总帖数字符串; 未取到或请求失败返回 None, 由调用方保留旧值。"""
+    try:
+        resp = sess.get(SUGGESTION_URL, params={"word": name}, timeout=10)
+        data = resp.json()
+        rows = (data.get("query_match") or {}).get("search_data", []) or []
+        for item in rows:
+            if item.get("fname") == name:
+                v = str(item.get("thread_num") or "")
+                return v if v else None
+    except Exception:
+        pass
+    return None
+
+
+def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) -> dict:
+    """取头像直链/描述/帖子数/分类; 静态信息优先本地永久缓存, 帖数每次联网取最新, 未命中再联网并回写。
+
+    meta_mp: 批量场景下由调用方一次性读入的元信息缓存 dict; 传入后查/改都走该内存对象,
+             不再逐吧全量读盘/回写, 由调用方在结束时统一 save_meta_cache; 不传则保持独立读写。
+    """
+    own_mp = meta_mp is None
+    cached = (get_cached_meta(name) if own_mp else meta_mp.get(name))
     if cached:
+        # 历史缓存条目可能缺部分字段, 补齐默认空值, 避免下游下标取值抛 KeyError
+        for k in ("fpic", "desc", "desc_en", "threads",
+                  "category", "category_en"):
+            cached.setdefault(k, "")
+        # 帖数易变, 每次刷新联网取最新; 失败则保留缓存旧值
+        t = _fetch_thread_num(sess, name)
+        if t is not None:
+            cached["threads"] = t
         return cached
 
-    meta = {"fpic": "", "desc": "", "desc_en": "", "members": "",
+    meta = {"fpic": "", "desc": "", "desc_en": "",
             "threads": "", "category": "", "category_en": ""}
     hit = False
     try:
@@ -566,7 +606,6 @@ def fetch_forum_meta(sess: requests.Session, name: str) -> dict:
             if item.get("fname") == name:
                 meta["fpic"] = str(item.get("fpic") or "")
                 meta["desc"] = str(item.get("forum_desc") or "")
-                meta["members"] = str(item.get("member_num") or "")
                 meta["threads"] = str(item.get("thread_num") or "")
                 c1 = str(item.get("fclass1") or "")
                 c2 = str(item.get("fclass2") or "")
@@ -578,17 +617,31 @@ def fetch_forum_meta(sess: requests.Session, name: str) -> dict:
 
     # 仅在确实取到有效信息时回写缓存, 避免把失败空结果固化
     if hit:
-        mp = load_meta_cache()
         meta["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        mp[name] = meta
-        save_meta_cache(mp)
+        if own_mp:
+            mp = load_meta_cache()
+            mp[name] = meta
+            save_meta_cache(mp)
+        else:
+            meta_mp[name] = meta
     return meta
 
 
-def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None, force=False):
+def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None,
+                  force=False, avatar_mp: dict = None):
     """返回头像本地路径; 命中永久缓存直接复用, 未命中则下载落盘; 失败返回 None。
-    force=True 时跳过本地缓存, 联网强制重新下载。"""
-    cached = get_cached_avatar(name)
+    force=True 时跳过本地缓存, 联网强制重新下载。
+
+    avatar_mp: 批量场景由调用方一次性读入的头像映射 dict; 传入后查/改走内存对象,
+               不再逐吧全量读盘/回写, 由调用方结束时统一 save_avatar_meta; 不传保持独立读写。
+    """
+    own_mp = avatar_mp is None
+    if own_mp:
+        cached = get_cached_avatar(name)
+    else:
+        info = avatar_mp.get(name)
+        path = os.path.join(AVATAR_DIR, info.get("file", "")) if isinstance(info, dict) else ""
+        cached = path if path and os.path.exists(path) and os.path.getsize(path) > 0 else None
     if cached and not force:
         return cached
 
@@ -610,13 +663,17 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
         path = _avatar_file(name, ext)
         with open(path, "wb") as f:
             f.write(body)
-        meta = load_avatar_meta()
-        meta[name] = {
+        meta_entry = {
             "file": os.path.basename(path),
             "url": url,
             "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
-        save_avatar_meta(meta)
+        if own_mp:
+            mp = load_avatar_meta()
+            mp[name] = meta_entry
+            save_avatar_meta(mp)
+        else:
+            avatar_mp[name] = meta_entry
         return path
     except Exception as e:
         if logger:
@@ -827,7 +884,6 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
                 cached["category"] = category
             if category_en:
                 cached["category_en"] = category_en
-            cached.setdefault("members", "")
             cached.setdefault("threads", "")
             cached["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             meta_mp[name] = cached
@@ -1005,7 +1061,7 @@ CLOUD_AVATAR_HOSTS = (
 CLOUD_MIRROR_HOST = "raw.githubusercontent.com"
 
 # 命中这些关键词时判定为风控/验证码, 中止后续批量签到
-RISK_KEYWORDS = ("验证码", "captcha", "频繁", "稍后再试", "操作过快")
+RISK_KEYWORDS = ("验证码", "captcha", "频繁", "稍后再试", "操作过快", "太快")
 
 
 def setup_logger() -> logging.Logger:
@@ -1049,7 +1105,7 @@ def _read_raw() -> dict:
         raw.setdefault("target_list", [])
         raw.setdefault("exclude_list", [])
         raw.setdefault("min_delay", 1)
-        raw.setdefault("max_delay", 5)
+        raw.setdefault("max_delay", 2)
         raw.setdefault("sign_api", "mobile")
         _write_raw(raw)
         return raw
@@ -1245,7 +1301,7 @@ def load_config() -> dict:
         "target_list": raw.get("target_list", []),
         "exclude_list": raw.get("exclude_list", []),
         "min_delay": raw.get("min_delay", 1),
-        "max_delay": raw.get("max_delay", 5),
+        "max_delay": raw.get("max_delay", 2),
         "sign_api": raw.get("sign_api", "mobile"),
         "BDUSS": acc.get("BDUSS", "") if acc else "",
         "STOKEN": acc.get("STOKEN", "") if acc else "",
@@ -1366,6 +1422,26 @@ def fetch_followed(sess: requests.Session, logger: logging.Logger) -> list:
     return forums
 
 
+def refresh_forum_status(sess: requests.Session, name: str,
+                         logger=None, retries: int = 1) -> dict:
+    """签后重拉关注列表, 取该吧最新 exp/level/title; 失败或未取到返回空结构。
+
+    签到接口不回传签后总经验/等级, 这里复用关注列表解析, 供签后状态行取真实值;
+    调用方应在取不到字段时退回「签前值 + 本次增量」的本地估算。
+    """
+    log = logger if logger else (lambda m: None)
+    for _ in range(max(1, retries)):
+        try:
+            for row in fetch_followed(sess, log):
+                if row["name"] == name:
+                    return {"exp": row.get("exp", ""),
+                            "level": row.get("level", ""),
+                            "title": row.get("title", "")}
+        except Exception:
+            pass
+    return {}
+
+
 def pick_targets(cfg: dict, followed: list, logger: logging.Logger) -> list:
     mode = cfg["mode"]
     exclude = set(cfg.get("exclude_list", []))
@@ -1412,6 +1488,10 @@ def _parse_sign_result(data: dict) -> tuple:
 
     if error_code == "160002":
         return "signed", "今日已签到", False, {}
+
+    # 340011: "你签得太快了" 账号维度限频, 按风控处理, 中止后续批量签到
+    if error_code == "340011":
+        return "failed", "error_code=%s %s" % (error_code, error_msg), True, {}
 
     risk = any(k in error_msg for k in RISK_KEYWORDS)
     return "failed", "error_code=%s %s" % (error_code or "-", error_msg), risk, {}
