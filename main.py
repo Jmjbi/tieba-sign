@@ -1090,6 +1090,23 @@ def setup_logger() -> logging.Logger:
     return logger
 
 
+def make_file_logger(tag: str = "sign") -> tuple:
+    """创建仅写文件的轻量 logger(供 GUI 签到落盘逐条/总耗时)。
+
+    返回 (logger, path); logging 模块线程安全, 可在 Worker 线程内调用。
+    """
+    os.makedirs(LOG_DIR, exist_ok=True)
+    path = os.path.join(LOG_DIR, "%s_%s.log" % (
+        tag, datetime.now().strftime("%Y%m%d_%H%M%S")))
+    fh = logging.FileHandler(path, encoding="utf-8")
+    fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+    lg = logging.getLogger("tieba_sign_file_%s" % os.path.basename(path))
+    lg.setLevel(logging.INFO)
+    lg.handlers.clear()
+    lg.addHandler(fh)
+    return lg, path
+
+
 def account_id(bduss: str) -> str:
     """由 BDUSS 派生稳定账户 id。"""
     return hashlib.md5((bduss or "").encode("utf-8")).hexdigest()[:8]
@@ -1551,6 +1568,7 @@ def main() -> None:
     except Exception:
         pass
 
+    run_t0 = time.perf_counter()
     cfg = load_config()
     logger = setup_logger()
     check_credentials(cfg, logger)
@@ -1568,17 +1586,19 @@ def main() -> None:
 
     for idx, kw in enumerate(targets, start=1):
         logger.info("(%d/%d) 正在签到: %s", idx, len(targets), kw)
+        t1 = time.perf_counter()
         try:
             status, msg, risk, info = do_sign(sess, cfg, tbs, kw, logger)
         except SystemExit:
             raise
         except Exception as e:  # 单吧异常不中断整体
             status, msg, risk, info = "failed", "未捕获异常: %s" % e, False, {}
+        elapsed_ms = (time.perf_counter() - t1) * 1000
 
         stats[status] = stats.get(status, 0) + 1
         if status == "failed":
             failures.append((kw, msg))
-        logger.info("[%s] -> %s", kw, msg)
+        logger.info("[%s] -> %s (%.0f ms)", kw, msg, elapsed_ms)
 
         if risk:
             logger.warning("触发风控/验证码, 为保护账号中止后续签到。请人工处理后再运行。")
@@ -1589,7 +1609,9 @@ def main() -> None:
             delay = random.uniform(cfg["min_delay"], cfg["max_delay"])
             time.sleep(delay)
 
+    total_wall = (time.perf_counter() - run_t0) * 1000
     logger.info("=" * 40)
+    logger.info("端到端总耗时: %.2f s (含登录校验 / 拉列表 / 签到全程)", total_wall / 1000)
     logger.info("签到完成: 成功 %d, 已签到 %d, 失败 %d。",
                 stats["success"], stats["signed"], stats["failed"])
     if failures:
