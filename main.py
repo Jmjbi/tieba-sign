@@ -47,6 +47,8 @@ AVATAR_CACHE_PATH = os.path.join(BASE_DIR, "avatar_cache.json")
 ACCOUNTS_DIR = os.path.join(BASE_DIR, "accounts")
 # 最多同时保存的账户数
 MAX_ACCOUNTS = 6
+# 方案 B 激进串行: 吧间随机间隔档(秒), 近乎无间隔, 风控风险较高
+B_AGGRESSIVE_DELAY = (0.0, 0.5)
 _current_account = "default"
 
 
@@ -1105,8 +1107,8 @@ def _read_raw() -> dict:
         raw.setdefault("mode", "all")
         raw.setdefault("target_list", [])
         raw.setdefault("exclude_list", [])
-        raw.setdefault("min_delay", 1)
-        raw.setdefault("max_delay", 2)
+        raw.setdefault("min_delay", B_AGGRESSIVE_DELAY[0])
+        raw.setdefault("max_delay", B_AGGRESSIVE_DELAY[1])
         raw.setdefault("sign_api", "mobile")
         _write_raw(raw)
         return raw
@@ -1301,8 +1303,8 @@ def load_config() -> dict:
         "mode": raw.get("mode", "all"),
         "target_list": raw.get("target_list", []),
         "exclude_list": raw.get("exclude_list", []),
-        "min_delay": raw.get("min_delay", 1),
-        "max_delay": raw.get("max_delay", 2),
+        "min_delay": raw.get("min_delay", B_AGGRESSIVE_DELAY[0]),
+        "max_delay": raw.get("max_delay", B_AGGRESSIVE_DELAY[1]),
         "sign_api": raw.get("sign_api", "mobile"),
         "BDUSS": acc.get("BDUSS", "") if acc else "",
         "STOKEN": acc.get("STOKEN", "") if acc else "",
