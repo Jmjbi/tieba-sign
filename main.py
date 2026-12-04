@@ -1066,6 +1066,9 @@ CLOUD_MIRROR_HOST = "raw.githubusercontent.com"
 # 命中这些关键词时判定为风控/验证码, 中止后续批量签到
 RISK_KEYWORDS = ("验证码", "captcha", "频繁", "稍后再试", "操作过快", "太快")
 
+# 命中这些关键词时判定为今日已签到(重复签到), 计入"已签到"而非失败
+SIGNED_KEYWORDS = ("已经签过", "已签到", "签过了", "今日已签", "already signed")
+
 
 def setup_logger() -> logging.Logger:
     os.makedirs(LOG_DIR, exist_ok=True)
@@ -1492,27 +1495,50 @@ def _parse_sign_result(data: dict) -> tuple:
     """返回 (status, message, risk, info)。
 
     status: success / signed / failed; info 为成功响应的 user_info 明细。
+    移动端(c/c/forum/sign)字段: user_info / error_code / error_msg;
+    PC 端(sign/add)字段: data / no / error。两套字段在此归一到同一事件集。
     user_info 可用键: sign_bonus_point(本次增量), cont_sign_num(连续签到),
     total_sign_num(累计签到), user_sign_rank(排名)。
     """
     if not isinstance(data, dict):
         return "failed", "返回内容无法解析: %s" % str(data)[:120], False, {}
 
+    # 归一提取 user_info: 顶层 user_info, 或 PC data 子对象内的 user_info
     user_info = data.get("user_info")
-    if user_info:
-        return "success", "签到成功", False, user_info
+    inner = data.get("data") if isinstance(data.get("data"), dict) else {}
+    if not user_info and isinstance(inner, dict):
+        user_info = inner.get("user_info")
 
+    # 归一提取错误码/文案: 兼容 mobile(error_code/error_msg)、
+    # PC(no/error) 以及 error 子对象内嵌套的同名键
     err = data.get("error") if isinstance(data.get("error"), dict) else {}
-    error_code = str(data.get("error_code") or err.get("error_code") or "")
-    error_msg = str(data.get("error_msg") or err.get("error_msg") or "未知错误")
+    raw_code = data.get("error_code")
+    if raw_code is None:
+        raw_code = data.get("no")
+    if raw_code is None:
+        raw_code = err.get("error_code")
+    error_code = "" if raw_code is None else str(raw_code)
 
-    if error_code == "160002":
+    raw_msg = data.get("error_msg")
+    if raw_msg is None:
+        raw_msg = data.get("error")
+    if raw_msg is None:
+        raw_msg = err.get("error_msg")
+    error_msg = str(raw_msg or "未知错误")
+
+    # 1) 本次签到成功: 有 user_info, 或 PC 返回 no=0
+    if user_info or error_code == "0":
+        return "success", "签到成功", False, user_info or {}
+
+    # 2) 今日已签到/重复签到: mobile 160002、PC 1101, 或文案命中已签到关键词
+    if error_code in ("160002", "1101") or any(k in error_msg for k in SIGNED_KEYWORDS):
         return "signed", "今日已签到", False, {}
 
-    # 340011: "你签得太快了" 账号维度限频, 按风控处理, 中止后续批量签到
-    if error_code == "340011":
+    # 3) 风控/限频: mobile 340011、PC 1102, 或文案命中风控关键词; 中止批量签到
+    if error_code in ("340011", "1102") or any(k in error_msg for k in RISK_KEYWORDS):
         return "failed", "error_code=%s %s" % (error_code, error_msg), True, {}
 
+    # 4) 其他真实失败: 目录异常/未加入或等级不够/未知码等
     risk = any(k in error_msg for k in RISK_KEYWORDS)
     return "failed", "error_code=%s %s" % (error_code or "-", error_msg), risk, {}
 

@@ -13,6 +13,7 @@ import time
 import random
 import json
 import ssl
+import threading
 from datetime import date
 import urllib.request
 import urllib.error
@@ -33,7 +34,7 @@ sys.path.insert(0, BASE_DIR)
 
 import main  # 复用底层签到逻辑
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QProcess, QModelIndex, QUrl
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QModelIndex, QUrl
 from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
@@ -47,7 +48,7 @@ from PySide6.QtWidgets import (
 # 日志分隔线固定样式
 SEP_LINE = "=====——====="
 
-# 应用版本号(显示在右下角重启按钮左侧)
+# 应用版本号(显示在右下角)
 APP_VERSION = "v1.1.3"
 
 # ---------- 界面文案双语字典 ----------
@@ -73,12 +74,11 @@ TRANS = {
         "group_b": "B · 事件窗口",
         "refresh_btn": "获取贴吧信息",
         "refreshing": "刷新中…",
-        "view_undone": "查看未签",
         "manage": "管理账户",
         "switch": "切换账户",
         "start": "开始签到",
+        "stop": "停止签到",
         "quit": "退出程序",
-        "restart": "重启程序",
         "check_update": "检查更新",
         "update_checking": "正在检查更新…",
         "update_latest": "当前已是最新版本（%s）。",
@@ -212,9 +212,9 @@ TRANS = {
         "log_risk": "触发风控/验证码，为保护账号中止后续签到。",
         "log_skip": "[%s] 今日已签到，跳过。",
         "log_all_done": "所选贴吧今日均已签到，无需操作。",
-        "undone_all_done": "当前所有贴吧均已签到……",
         "log_start": "开始签到，本次 %d 个贴吧。",
         "log_summary": "签到完成：成功 %d，已签到 %d，失败 %d。",
+        "log_stopped": "已手动停止签到，未完成的吧保留为未签到。",
         "log_total_wall": "本轮端到端总耗时：%s",
         "log_fail_detail": "失败明细：",
         "log_no_forum_auto": "没有勾选任何贴吧，本次自动签到未执行。",
@@ -241,11 +241,10 @@ TRANS = {
         "log_exit_clicks": "退出需再点击 %d 次。",
         "status_click_exit": "再点击 %d 次退出程序。",
         "quit_confirm": "退出程序（再点 %d 次）",
-        "restart_busy_sign": "正在签到中，请等待签到结束后再重启。",
-        "restart_busy_fetch": "正在获取贴吧信息，请稍候再重启。",
         "auto_exit_title": "签到完成",
         "auto_exit_text": "自动签到已完成。%d 秒内点击「取消」可留在程序，否则程序将自动退出。",
         "sign_done_title": "签到结束",
+        "sign_stopped_title": "已停止签到",
         "sign_quit": "退出",
         "sign_ok": "确定",
         "risk_summary": "本次因风控/验证码中止，未完成全部签到。",
@@ -300,12 +299,11 @@ TRANS = {
         "group_b": "B · Event log",
         "refresh_btn": "Refresh info",
         "refreshing": "Refreshing…",
-        "view_undone": "Undone first",
         "manage": "Manage accounts",
         "switch": "Switch account",
         "start": "Start signing",
+        "stop": "Stop signing",
         "quit": "Exit",
-        "restart": "Restart",
         "check_update": "Check update",
         "update_checking": "Checking for updates…",
         "update_latest": "You're on the latest version (%s).",
@@ -439,9 +437,9 @@ TRANS = {
         "log_risk": "Risk control / captcha triggered; stopped to protect the account.",
         "log_skip": "[%s] Already signed today, skipped.",
         "log_all_done": "All selected forums already signed today; nothing to do.",
-        "undone_all_done": "All forums are signed in today…",
         "log_start": "Start signing: %d forums this run.",
         "log_summary": "Done: %d signed, %d already, %d failed.",
+        "log_stopped": "Signing stopped manually; remaining forums left unsigned.",
         "log_total_wall": "Total time this run: %s",
         "log_fail_detail": "Failures:",
         "log_no_forum_auto": "No forum checked; auto sign skipped.",
@@ -468,11 +466,10 @@ TRANS = {
         "log_exit_clicks": "Click Exit %d more time(s).",
         "status_click_exit": "Click %d more time(s) to exit.",
         "quit_confirm": "Exit (%d more)",
-        "restart_busy_sign": "Signing in progress; wait until done before restart.",
-        "restart_busy_fetch": "Refreshing; wait before restarting.",
         "auto_exit_title": "Signing done",
         "auto_exit_text": "Auto sign finished. Click Cancel within %d s to stay; otherwise the app exits.",
         "sign_done_title": "Finished",
+        "sign_stopped_title": "Stopped",
         "sign_quit": "Exit",
         "sign_ok": "OK",
         "risk_summary": "Aborted due to risk control; not all forums signed.",
@@ -1095,6 +1092,13 @@ class SignWorker(QThread):
         self.file_log, self.log_path = main.make_file_logger("sign")
         self.run_t0 = time.perf_counter()
         self.total_wall_ms = 0.0
+        # 手动停止标志: 置位后当前这条签完即跳出循环, 间隔等待可被立即唤醒
+        self._stop_event = threading.Event()
+        self.stopped = False
+
+    def stop(self):
+        """请求停止签到: 下一条吧之前中断, 正在进行的单次签到不强制打断。"""
+        self._stop_event.set()
 
     def _status_parts(self, exp, level, title) -> str:
         parts = [_tr(self.lang, "exp", main.format_exp_progress(level, exp))]
@@ -1191,6 +1195,10 @@ class SignWorker(QThread):
 
         # 方案 B: 激进串行
         for idx, t in enumerate(self.targets, start=1):
+            # 手动停止: 当前这条签完即跳出, 不打断进行中的单次签到
+            if self._stop_event.is_set():
+                self.stopped = True
+                break
             kw = t["name"]
             _fallback(t)
             t1 = time.perf_counter()
@@ -1215,12 +1223,20 @@ class SignWorker(QThread):
 
             if idx < total:
                 self.log.emit(SEP_LINE)
-                time.sleep(random.uniform(self.cfg["min_delay"], self.cfg["max_delay"]))
+                # 间隔等待可被停止请求立即唤醒
+                if self._stop_event.wait(random.uniform(self.cfg["min_delay"],
+                                                        self.cfg["max_delay"])):
+                    self.stopped = True
+                    break
 
+        if self._stop_event.is_set():
+            self.stopped = True
+        stats["stopped"] = self.stopped
         self.total_wall_ms = (time.perf_counter() - self.run_t0) * 1000
         self.file_log.info("端到端总耗时: %.2f s", self.total_wall_ms / 1000)
-        self.file_log.info("汇总: 成功 %d, 已签到 %d, 失败 %d",
-                           stats["success"], stats["signed"], stats["failed"])
+        self.file_log.info("汇总: 成功 %d, 已签到 %d, 失败 %d%s",
+                           stats["success"], stats["signed"], stats["failed"],
+                           ", 手动停止" if self.stopped else "")
         self.finished_run.emit(stats, failures, risk, results)
 
 
@@ -1357,7 +1373,7 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setSpacing(10)
 
-        # 顶部工具栏: 左侧帮助 + Alt 操作提示, 右侧清理缓存、自动签到(同一行)
+        # 顶部工具栏: 左侧帮助 + Alt 操作提示, 右侧自动签到(同一行)
         topbar = QHBoxLayout()
         self.btn_help = QPushButton(self.t("help_btn"))
         topbar.addWidget(self.btn_help)
@@ -1365,14 +1381,6 @@ class MainWindow(QMainWindow):
         self.hint.setStyleSheet("color: #9aa0ab;")
         topbar.addWidget(self.hint)
         topbar.addStretch(1)
-        self.btn_restart = QPushButton()
-        self.btn_restart.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
-        self.btn_restart.setToolTip(self.t("restart"))
-        self.btn_restart.setFixedSize(32, 32)
-        self.btn_restart.setStyleSheet("QPushButton { border: none; background: transparent; }")
-        topbar.addWidget(self.btn_restart)
-        self.btn_clear = QPushButton(self.t("clear_btn"))
-        topbar.addWidget(self.btn_clear)
         self.btn_auto = QPushButton(self.t("auto_off"))
         self.btn_auto.setCheckable(True)
         self.btn_auto.setMinimumHeight(32)
@@ -1386,7 +1394,7 @@ class MainWindow(QMainWindow):
         # A 板块（左）：关注的吧
         self.group_a = QGroupBox(self.t("group_a"))
         va = QVBoxLayout(self.group_a)
-        # 两行三列: 列1 获取贴吧信息独占两行(大按钮); 列2 上云端补全/下查看未签;
+        # 两行三列: 列1 获取贴吧信息独占两行(大按钮); 列2 上云端补全/下清理缓存;
         # 列3 上管理账户/下切换账户
         grid = QGridLayout()
         grid.setSpacing(6)
@@ -1399,15 +1407,15 @@ class MainWindow(QMainWindow):
             "#btn_refresh:disabled { border: 2px solid #3b82f6; color: #9aa0ab; }"
         )
         self.btn_cloud = QPushButton(self.t("cloud_btn"))
-        self.btn_view_undone = QPushButton(self.t("view_undone"))
+        self.btn_clear = QPushButton(self.t("clear_btn"))
         self.btn_manage = QPushButton(self.t("manage"))
         self.btn_switch = QPushButton(self.t("switch"))
-        for b in (self.btn_cloud, self.btn_view_undone, self.btn_manage, self.btn_switch):
+        for b in (self.btn_cloud, self.btn_clear, self.btn_manage, self.btn_switch):
             b.setMinimumHeight(32)
         self.btn_refresh.setMinimumHeight(56)
         grid.addWidget(self.btn_refresh, 0, 0, 2, 1)
         grid.addWidget(self.btn_cloud, 0, 1)
-        grid.addWidget(self.btn_view_undone, 1, 1)
+        grid.addWidget(self.btn_clear, 1, 1)
         grid.addWidget(self.btn_manage, 0, 2)
         grid.addWidget(self.btn_switch, 1, 2)
         grid.setColumnStretch(0, 2)
@@ -1465,7 +1473,6 @@ class MainWindow(QMainWindow):
         root.addLayout(status_row)
 
         self.btn_refresh.clicked.connect(self.on_refresh)
-        self.btn_view_undone.clicked.connect(self._on_view_undone)
         self.btn_clear.clicked.connect(self.on_clear_cache)
         self.btn_cloud.clicked.connect(self.on_cloud_fill)
         self.btn_auto.toggled.connect(self.on_toggle_auto_sign)
@@ -1474,7 +1481,6 @@ class MainWindow(QMainWindow):
         self.btn_switch.clicked.connect(self.on_switch_account)
         self.btn_start.clicked.connect(self.on_start)
         self.btn_quit.clicked.connect(self.on_quit)
-        self.btn_restart.clicked.connect(self.on_restart)
         self.btn_update.clicked.connect(lambda: self.on_check_update())
 
         # 恢复自动签到开关状态(屏蔽信号, 避免初始化时重复写盘)
@@ -1794,32 +1800,6 @@ class MainWindow(QMainWindow):
             self._reorder_by_names(self._preserved_order)
         self._undone_view = False
         self._new_view = False
-
-    def _on_view_undone(self):
-        """临时把未签到贴吧置顶(仅本次运行内存排序, 不写入用户自定顺序,
-        重启后消失); 再次点击恢复原序。"""
-        if self._undone_view:
-            self._exit_temp_view()
-            return
-        total = self.lw.count()
-        if total == 0:
-            return
-        if self._new_view:
-            self._exit_temp_view()
-        if not self.cache:
-            self.cache = main.load_cache()
-        self._preserved_order = [self.lw.item(i).data(Qt.UserRole)
-                                 for i in range(total)]
-        undone, done = [], []
-        for i in range(total):
-            item = self.lw.item(i)
-            name = item.data(Qt.UserRole)
-            (done if main.is_done_today(self.cache, name) else undone).append(name)
-        if not undone:
-            self._append_log(self.t("undone_all_done"), "green")
-            return
-        self._reorder_by_names(undone + done)
-        self._undone_view = True
 
     def _on_view_new_threads(self):
         """临时把有新帖子的贴吧置顶(内存临时视图, 不写盘); 再次点击恢复原序。"""
@@ -2363,21 +2343,6 @@ class MainWindow(QMainWindow):
             self.btn_quit.setStyleSheet("color: #7d828c;")
             self.btn_quit.setText(self.t("quit"))
 
-    def on_restart(self):
-        """重启程序: 拉起新进程后退出当前; 签到/拉取进行中不允许重启。"""
-        if self.sign_worker and self.sign_worker.isRunning():
-            self._show_message(self.t("tip"), self.t("restart_busy_sign"))
-            return
-        if self.fetch_worker and self.fetch_worker.isRunning():
-            self._show_message(self.t("tip"), self.t("restart_busy_fetch"))
-            return
-        if getattr(sys, "frozen", False):
-            prog, args = sys.executable, sys.argv[1:]
-        else:
-            prog, args = sys.executable, sys.argv
-        QProcess.startDetached(prog, args)
-        QApplication.quit()
-
     def on_cloud_fill(self):
         """手动触发: 从仓库云端索引补缺本地缺失的描述/头像; 默认离线, 仅此按钮发起云端请求。"""
         if self.cloud_worker and self.cloud_worker.isRunning():
@@ -2646,7 +2611,11 @@ class MainWindow(QMainWindow):
 
     # ---------- 开始签到 ----------
     def on_start(self):
+        # 签到进行中: 按钮即「停止签到」, 请求中断后由完成回调恢复界面
         if self.sign_worker and self.sign_worker.isRunning():
+            self._auto_run = False
+            self.sign_worker.stop()
+            self._append_log(self.t("log_stopped"), "warn")
             return
 
         auto = self._auto_run
@@ -2715,6 +2684,7 @@ class MainWindow(QMainWindow):
                 return
 
         self._set_busy(True)
+        self._set_signing_ui(True)
         self._append_log(self.t("log_start", len(todo)), count_color="#ffb74d")
         self.sign_worker = SignWorker(self.cfg, self.sess, self.tbs, todo, lang=self.lang)
         self.sign_worker.log.connect(self._append_log)
@@ -2723,12 +2693,21 @@ class MainWindow(QMainWindow):
         self.sign_worker.start()
 
     def _set_busy(self, busy):
-        self.btn_start.setEnabled(not busy)
+        # 开始/停止按钮始终可点(签到中点击即停止), 仅禁用刷新
         self.btn_refresh.setEnabled(not busy)
-        self.btn_view_undone.setEnabled(not busy)
+
+    def _set_signing_ui(self, signing):
+        """签到中按钮切为「停止签到」红色; 结束后恢复「开始签到」默认样式。"""
+        if signing:
+            self.btn_start.setText(self.t("stop"))
+            self.btn_start.setStyleSheet("color:#ff6b6b;")
+        else:
+            self.btn_start.setText(self.t("start"))
+            self.btn_start.setStyleSheet("")
 
     def _on_sign_done(self, stats, failures, risk, results):
         self._set_busy(False)
+        self._set_signing_ui(False)
         # 本次有成功签到, 或所选吧今日均已签到 -> 退出按钮解锁为白色, 单击即可退出
         if stats.get("success", 0) >= 1 or stats.get("signed", 0) >= 1:
             self._has_success = True
@@ -2738,6 +2717,7 @@ class MainWindow(QMainWindow):
             if status in ("success", "signed"):
                 main.mark_done(self.cache, kw)
         self._refresh_done_hints()
+        stopped = bool(stats.get("stopped", False))
         self.lbl_status.setText(self.t("status_sign_done"))
         summary = self.t("log_summary", stats["success"], stats["signed"], stats["failed"])
         self._append_log(SEP_LINE, "white")
@@ -2752,6 +2732,9 @@ class MainWindow(QMainWindow):
                      '<span style="color:#4caf50">%d</span> already, '
                      '<span style="color:#ff5252">%d</span> failed.') % (_s, _a, _f)
         self._append_html('<span style="color:#ffffff">%s</span>' % _rich)
+        if stopped:
+            self._append_log(self.t("log_stopped"), "warn")
+            summary += "\n" + self.t("log_stopped")
         if self.sign_worker and self.sign_worker.total_wall_ms:
             self._append_log(self.t("log_total_wall",
                                     "%.2f s" % (self.sign_worker.total_wall_ms / 1000)))
@@ -2769,7 +2752,7 @@ class MainWindow(QMainWindow):
             return
 
         box = QMessageBox(self)
-        box.setWindowTitle(self.t("sign_done_title"))
+        box.setWindowTitle(self.t("sign_stopped_title" if stopped else "sign_done_title"))
         box.setText(summary)
         box.setIcon(QMessageBox.Warning if (risk or stats["failed"] > 0)
                     else QMessageBox.Information)
