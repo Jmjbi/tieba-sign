@@ -202,10 +202,8 @@ TRANS = {
         "verify_err": "校验异常：%s",
         "msg_ok": "确定",
         "log_switched": "已切换到账户：%s",
-        "log_updating": "正在更新信息中……",
         "log_uncaught": "未捕获异常：%s",
         "log_progress": "(%d/%d) 正在签到：%s",
-        "log_upgrade": "🎉 恭喜升级！Lv.%s → Lv.%s",
         "log_bonus": "本次签到 %s · 已连续签到 %s",
         "cont_day": "%s 天",
         "log_already": "今日已签到 · %s",
@@ -332,7 +330,7 @@ TRANS = {
         "tip_edit": "Double-click or press F2 to edit",
         "exp": "Current exp %s",
         "badge_done": "Signed",
-        "badge_undone": "Not signed",
+        "badge_undone": "Unsigned",
         "thread_none": "No new posts",
         "thread_delta": "+%d posts since last refresh",
         "log_new_threads": "New posts: %s",
@@ -427,12 +425,10 @@ TRANS = {
         "verify_err": "Verification error: %s",
         "msg_ok": "OK",
         "log_switched": "Switched to account: %s",
-        "log_updating": "Updating…",
         "log_uncaught": "Uncaught error: %s",
         "log_progress": "(%d/%d) Signing: %s",
-        "log_upgrade": "🎉 Level up! Lv.%s → Lv.%s",
         "log_bonus": "+%s signed · %s-day streak",
-        "cont_day": "%s days",
+        "cont_day": "%s",
         "log_already": "Already signed today · %s",
         "log_risk": "Risk control / captcha triggered; stopped to protect the account.",
         "log_skip": "[%s] Already signed today, skipped.",
@@ -1009,7 +1005,7 @@ class FetchWorker(QThread):
                 self.failed.emit(_tr(self.lang, "fetch_no_tbs", data))
                 return
             stub = _LogStub(lambda m: None)
-            forums = main.fetch_followed(sess, stub)
+            forums = main.fetch_followed(sess, stub, lang=self.lang)
 
             # 上次快照作为兜底: 本次联网未取到的字段沿用旧缓存
             snap = {f["name"]: f for f in main.load_list_snapshot()}
@@ -1171,7 +1167,7 @@ class SignWorker(QThread):
                     state["latest_map"] = {}
                     try:
                         state["latest_map"] = {r["name"]: r
-                                              for r in main.fetch_followed(self.sess, stub)}
+                                              for r in main.fetch_followed(self.sess, stub, lang=self.lang)}
                     except Exception:
                         state["latest_map"] = {}
                 row = state["latest_map"].get(kw, {})
@@ -1342,7 +1338,6 @@ class MainWindow(QMainWindow):
         # 全选/全不选逻辑态覆盖: None=各行以控件实际状态为准; True/False=逻辑上整体选中/未选,
         # 可视区外的勾选框暂不刷新视觉, 滚动进入视野时再补绘, 以此缓解批量绘制压力。
         self._select_all_override = None
-        self._undone_view = False      # 是否处于"未签置顶"临时视图(仅内存)
         self._new_view = False         # 是否处于"新帖置顶"临时视图(仅内存)
         self._preserved_order = None   # 临时视图前的原始顺序(吧名列表)
         self._build_ui()
@@ -1545,7 +1540,6 @@ class MainWindow(QMainWindow):
             row.context_requested.connect(self._show_row_menu)
             row.avatar_requested.connect(self._show_avatar_menu)
             row.check.clicked.connect(self._on_manual_toggle)
-        self._undone_view = False
         self._preserved_order = None
         self._refresh_done_hints()
 
@@ -1796,9 +1790,8 @@ class MainWindow(QMainWindow):
 
     def _exit_temp_view(self):
         """退出任一临时置顶视图, 还原进入前的原始顺序。"""
-        if (self._undone_view or self._new_view) and self._preserved_order:
+        if self._new_view and self._preserved_order:
             self._reorder_by_names(self._preserved_order)
-        self._undone_view = False
         self._new_view = False
 
     def _on_view_new_threads(self):
@@ -1809,8 +1802,6 @@ class MainWindow(QMainWindow):
         total = self.lw.count()
         if total == 0:
             return
-        if self._undone_view:
-            self._exit_temp_view()
         self._preserved_order = [self.lw.item(i).data(Qt.UserRole)
                                  for i in range(total)]
         new, rest = [], []
@@ -1841,7 +1832,7 @@ class MainWindow(QMainWindow):
         return out
 
     def _save_order(self):
-        if self._undone_view or self._new_view:
+        if self._new_view:
             return  # 临时置顶视图仅内存, 不写入用户自定排序
         order = []
         for i in range(self.lw.count()):
@@ -1887,7 +1878,16 @@ class MainWindow(QMainWindow):
                         % (c, self._escape_html(m.group(0))))
         s = re.sub(r"\[([^\[\]]+)\]", _bracket, text)
 
-        # 2) 已知吧名(顿号分隔列表)按状态上色, 最长优先避免短名误伤
+        # 2) 先把 Lv.X · 称号整段占位保护, 避免后续吧名替换误伤称号内同名字符
+        def _lv(m):
+            c = main.level_color(m.group(1))
+            seg = self._escape_html(m.group(0))
+            if c:
+                return keep('<span style="color:%s">%s</span>' % (c, seg))
+            return keep(seg)
+        s = re.sub(r"Lv\.(\d+)(?:\s*·\s*[^·]+)?", _lv, s)
+
+        # 3) 已知吧名(顿号分隔列表)按状态上色, 最长优先避免短名误伤
         link_names = link_names or set()
         for n in names:
             c = self._name_color(n)
@@ -1901,20 +1901,11 @@ class MainWindow(QMainWindow):
                             % (c, self._escape_html(n)))
             s = s.replace(n, frag)
 
-        # 3) 经验进度 a/b 整体标白(含斜杠)
+        # 4) 经验进度 a/b 整体标白(含斜杠)
         def _exp(m):
             return keep('<span style="color:#ffffff">%s</span>'
                         % self._escape_html(m.group(0)))
         s = re.sub(r"\d+/\d+", _exp, s)
-
-        # 4) Lv.X 及紧随其后的称号(· 后一段)用同一等级色
-        def _lv(m):
-            c = main.level_color(m.group(1))
-            seg = self._escape_html(m.group(0))
-            if c:
-                return keep('<span style="color:%s">%s</span>' % (c, seg))
-            return keep(seg)
-        s = re.sub(r"Lv\.(\d+)(?:\s*·\s*[^·]+)?", _lv, s)
 
         # 5) 剩余单数字按 count_color, 其余转义
         def _plain(seg: str) -> str:

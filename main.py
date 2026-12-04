@@ -19,7 +19,6 @@ import shutil
 import ssl
 import base64
 import urllib.request
-import urllib.error
 import urllib.parse
 from datetime import datetime
 
@@ -303,8 +302,8 @@ _translate_session = None
 def _get_translate_session() -> requests.Session:
     """翻译用独立会话: 不复用贴吧登录 Cookie。
 
-    Google 翻译端点在本机网络需走本地代理(默认 127.0.0.1:7890, 可用环境变量
-    TRANSLATE_PROXY 覆盖); 代理不可用时 translate_text 会回退中文原文, 不影响主流程。
+    Google 翻译端点可通过环境变量 TRANSLATE_PROXY 配置代理;
+    代理不可用时 translate_text 会回退中文原文, 不影响主流程。
     """
     global _translate_session
     if _translate_session is None:
@@ -1389,7 +1388,8 @@ def _clean_text(s: str) -> str:
     return re.sub(r"<[^>]+>", "", s).strip()
 
 
-def fetch_followed(sess: requests.Session, logger: logging.Logger) -> list:
+def fetch_followed(sess: requests.Session, logger: logging.Logger,
+                   lang: str = "zh") -> list:
     """分页拉取"我关注的吧"。
 
     返回 [{"name": 吧名, "avatar": "", "exp": 经验值, "level": 等级,
@@ -1441,28 +1441,11 @@ def fetch_followed(sess: requests.Session, logger: logging.Logger) -> list:
         page += 1
         if page > 50:  # 分页保护, 防止异常死循环
             break
-    logger.info("共拉取到关注贴吧 %d 个。", len(forums))
+    if lang == "en":
+        logger.info("Fetched %d followed forums.", len(forums))
+    else:
+        logger.info("共拉取到关注贴吧 %d 个。", len(forums))
     return forums
-
-
-def refresh_forum_status(sess: requests.Session, name: str,
-                         logger=None, retries: int = 1) -> dict:
-    """签后重拉关注列表, 取该吧最新 exp/level/title; 失败或未取到返回空结构。
-
-    签到接口不回传签后总经验/等级, 这里复用关注列表解析, 供签后状态行取真实值;
-    调用方应在取不到字段时退回「签前值 + 本次增量」的本地估算。
-    """
-    log = logger if logger else (lambda m: None)
-    for _ in range(max(1, retries)):
-        try:
-            for row in fetch_followed(sess, log):
-                if row["name"] == name:
-                    return {"exp": row.get("exp", ""),
-                            "level": row.get("level", ""),
-                            "title": row.get("title", "")}
-        except Exception:
-            pass
-    return {}
 
 
 def pick_targets(cfg: dict, followed: list, logger: logging.Logger) -> list:
