@@ -1014,6 +1014,7 @@ class FetchWorker(QThread):
             # 头像映射同样一次性读入内存, 结束后统一回写
             avatar_mp = main.load_avatar_meta()
             missing_info = []
+            done_cache = main.load_cache()
             for f in forums:
                 # 元信息/头像均为永久缓存: 命中本地缓存直接复用, 未命中才联网补取
                 meta = main.fetch_forum_meta(sess, f["name"], meta_mp=meta_mp)
@@ -1048,11 +1049,14 @@ class FetchWorker(QThread):
                 if not str(f.get("title", "")).strip() and old.get("title"):
                     f["title"] = old["title"]
 
-                # 签前经验/等级/称号写入永久元信息缓存, 供签到日志签前/签后对比兜底
+                # 签前经验/等级/称号基准: 仅首次收录落盘; 后续刷新(尤其今日已签、
+                # 页面已是签后值)不覆盖已有签前记录。今日已签的吧页面为签后值,
+                # 也不据此写入空基准, 留待未签状态下再收录, 避免签前基准被污染
                 entry = meta_mp.setdefault(f["name"], {})
-                entry["exp"] = f.get("exp", "")
-                entry["level"] = f.get("level", "")
-                entry["title"] = f.get("title", "")
+                if not main.is_done_today(done_cache, f["name"]):
+                    for _k in ("exp", "level", "title"):
+                        if not str(entry.get(_k, "")).strip():
+                            entry[_k] = f.get(_k, "")
 
                 # 信息缺失以头像为准: 未取到头像(描述等其他字段缺失误并入)列入名单
                 if not f["avatar"]:
@@ -1142,10 +1146,13 @@ class SignWorker(QThread):
         state = {"latest_map": None}  # 签后重拉整份列表缓存, 整轮惰性拉取一次复用
 
         def _fallback(t):
-            # 本次列表未取到经验/等级/称号时, 用永久缓存中的签前记录兜底
+            # 永久缓存存的是签前基准快照: 有记录则以签前值为准回填日志基准,
+            # 缓存缺失再沿用本次联网取到的当前页面值
+            cached = main.get_cached_exp(t["name"])
             for _k in ("exp", "level", "title"):
-                if not str(t.get(_k, "")).strip():
-                    t[_k] = main.get_cached_exp(t["name"]).get(_k, "")
+                cv = str(cached.get(_k, "") or "").strip()
+                if cv:
+                    t[_k] = cv
 
         def _render(idx, t, status, msg, info):
             kw = t["name"]
