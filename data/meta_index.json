@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-03 14:05:23",
+  "updated": "2026-12-05 11:27:22",
   "forums": {
     "2ch": {
       "desc": "贴吧的二频道，属于2吃货的萌翻译和有爱水",
@@ -3601,6 +3601,114 @@
       "threads": "10104",
       "posts": "282641",
       "forum_id": 27409905
+    },
+    "二次元人外": {
+      "desc": "",
+      "desc_en": "",
+      "category": "动漫/次元文化",
+      "category_en": "",
+      "fpic": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=ebf1115e170fd9f9a017516c1516a517/d8f9d72a6059252dd4232326729b033b5bb5b9df.jpg?tbpicau=2026-12-16-05_e9b8a5cc02e7bdef9e5b6f49937fff6f&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3Da40640e9bdedab64747249c2c70dc7fe%2Fd8f9d72a6059252dd4232326729b033b5bb5b9df.jpg%3Ftbpicau%3D2026-12-16-05_9c7f7edfea34c5ce9d8f115f4ee4628d",
+      "avatar": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=ebf1115e170fd9f9a017516c1516a517/d8f9d72a6059252dd4232326729b033b5bb5b9df.jpg?tbpicau=2026-12-16-05_e9b8a5cc02e7bdef9e5b6f49937fff6f&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3Da40640e9bdedab64747249c2c70dc7fe%2Fd8f9d72a6059252dd4232326729b033b5bb5b9df.jpg%3Ftbpicau%3D2026-12-16-05_9c7f7edfea34c5ce9d8f115f4ee4628d",
+      "members": "4962",
+      "threads": "223",
+      "posts": "4896",
+      "forum_id": 28112829
+    },
+    "人外": {
+      "desc": "",
+      "desc_en": "",
+      "category": "个人贴吧/个人贴吧",
+      "category_en": "",
+      "fpic": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=b87c72f8b103918fd7d139cf610657aa/908fa0ec08fa513dfdcc49c67b6d55fbb2fbd940.jpg?tbpicau=2026-12-16-05_6e4725aecc8a6b65e49af4859ec006cb&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D7f996d36941b0ef46ce89c5cedff39e7%2F908fa0ec08fa513dfdcc49c67b6d55fbb2fbd940.jpg%3Ftbpicau%3D2026-12-16-05_ced79bd28802c6831d697af47c3d7dfa",
+      "avatar": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=b87c72f8b103918fd7d139cf610657aa/908fa0ec08fa513dfdcc49c67b6d55fbb2fbd940.jpg?tbpicau=2026-12-16-05_6e4725aecc8a6b65e49af4859ec006cb&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D7f996d36941b0ef46ce89c5cedff39e7%2F908fa0ec08fa513dfdcc49c67b6d55fbb2fbd940.jpg%3Ftbpicau%3D2026-12-16-05_ced79bd28802c6831d697af47c3d7dfa",
+      "members": "3359",
+      "threads": "346",
+      "posts": "4981",
+      "forum_id": 3593698
+    },
+    "双体兽": {
+      "desc": "",
+      "desc_en": "",
+      "category": "艺术/绘画",
+      "category_en": "",
+      "fpic": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=c896a082db2f07085f052e05d91fc9a4/060828381f30e924f7d92efc09086e061c95f7fa.jpg?tbpicau=2026-12-16-05_1431af2951b9d8d7150e8c90ef0d2b11&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D8657f8c32209c93d07f20af5af0690e1%2F060828381f30e924f7d92efc09086e061c95f7fa.jpg%3Ftbpicau%3D2026-12-16-05_e61e4e824aa04902ffd3f18d19da0c07",
+      "avatar": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=c896a082db2f07085f052e05d91fc9a4/060828381f30e924f7d92efc09086e061c95f7fa.jpg?tbpicau=2026-12-16-05_1431af2951b9d8d7150e8c90ef0d2b11&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D8657f8c32209c93d07f20af5af0690e1%2F060828381f30e924f7d92efc09086e061c95f7fa.jpg%3Ftbpicau%3D2026-12-16-05_e61e4e824aa04902ffd3f18d19da0c07",
+      "members": "223",
+      "threads": "98",
+      "posts": "644",
+      "forum_id": 27382655
+    },
+    "五行龙人": {
+      "desc": "",
+      "desc_en": "",
+      "category": "星座运势/算命解梦",
+      "category_en": "",
+      "fpic": "https://imgsa.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=4cc61cbba164034f0fcdc6039ff8080c/024f78f0f736afc37e0ced03b919ebc4b7451257.jpg?&src=http%3A%2F%2Fimgsrc.baidu.com%2Fforum%2Fpic%2Fitem%2F024f78f0f736afc37e0ced03b919ebc4b7451257.jpg",
+      "avatar": "https://imgsa.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=4cc61cbba164034f0fcdc6039ff8080c/024f78f0f736afc37e0ced03b919ebc4b7451257.jpg?&src=http%3A%2F%2Fimgsrc.baidu.com%2Fforum%2Fpic%2Fitem%2F024f78f0f736afc37e0ced03b919ebc4b7451257.jpg",
+      "members": "1879",
+      "threads": "235",
+      "posts": "6109",
+      "forum_id": 24565406
+    },
+    "想象生物": {
+      "desc": "",
+      "desc_en": "",
+      "category": "科学/自然学科",
+      "category_en": "",
+      "fpic": "https://imgsa.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=26da1305e6dde711e7d247f397d4bf26/e61190ef76c6a7ef3da30b26fefaaf51f3de662d.jpg?&src=http%3A%2F%2Fimgsrc.baidu.com%2Fforum%2Fpic%2Fitem%2Fe61190ef76c6a7ef3da30b26fefaaf51f3de662d.jpg",
+      "avatar": "https://imgsa.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=26da1305e6dde711e7d247f397d4bf26/e61190ef76c6a7ef3da30b26fefaaf51f3de662d.jpg?&src=http%3A%2F%2Fimgsrc.baidu.com%2Fforum%2Fpic%2Fitem%2Fe61190ef76c6a7ef3da30b26fefaaf51f3de662d.jpg",
+      "members": "4998",
+      "threads": "1660",
+      "posts": "47030",
+      "forum_id": 2013023
+    },
+    "rule34_": {
+      "desc": "",
+      "desc_en": "",
+      "category": "动漫/动漫同人",
+      "category_en": "",
+      "fpic": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=19623cd3fd99a9013b355f332dae7b46/a8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg?tbpicau=2026-12-16-05_14d19059de0835914770d9fee10b629e&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D3d954acabddcd100cd9cfc2342b02f2d%2Fa8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg%3Ftbpicau%3D2026-12-16-05_a1e50331350b0d4e38e4a0159df9143d",
+      "avatar": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=19623cd3fd99a9013b355f332dae7b46/a8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg?tbpicau=2026-12-16-05_14d19059de0835914770d9fee10b629e&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D3d954acabddcd100cd9cfc2342b02f2d%2Fa8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg%3Ftbpicau%3D2026-12-16-05_a1e50331350b0d4e38e4a0159df9143d",
+      "members": "3895",
+      "threads": "315",
+      "posts": "16959",
+      "forum_id": 27953965
+    },
+    "zooville": {
+      "desc": "",
+      "desc_en": "",
+      "category": "个人贴吧/个人贴吧",
+      "category_en": "",
+      "fpic": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=0a89e80bc018367aad897bd81e48fae9/377adab44aed2e73310ca30ec101a18b87d6fa2f.jpg?tbpicau=2026-12-16-05_c124b9ca9cf79107b29d496ce615c1b0&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D3853b60ceed3fd1f3609a63800754d22%2F377adab44aed2e73310ca30ec101a18b87d6fa2f.jpg%3Ftbpicau%3D2026-12-16-05_8bd2a3066a5a7ba4834f6a407f818ae6",
+      "avatar": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=0a89e80bc018367aad897bd81e48fae9/377adab44aed2e73310ca30ec101a18b87d6fa2f.jpg?tbpicau=2026-12-16-05_c124b9ca9cf79107b29d496ce615c1b0&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D3853b60ceed3fd1f3609a63800754d22%2F377adab44aed2e73310ca30ec101a18b87d6fa2f.jpg%3Ftbpicau%3D2026-12-16-05_8bd2a3066a5a7ba4834f6a407f818ae6",
+      "members": "411",
+      "threads": "25",
+      "posts": "429",
+      "forum_id": 28113005
+    },
+    "人鱼": {
+      "desc": "这里是人鱼与水生类人外发烧友的根据地~☆",
+      "desc_en": "",
+      "category": "科学/人文学科",
+      "category_en": "",
+      "fpic": "https://imgsa.baidu.com/forum/wh%3D35%2C35/sign=e63c9881c2cec3fd8b6baf76e3a4e70a/bd3eb13533fa828bf930f8aefc1f4134970a5a6f.jpg",
+      "avatar": "https://imgsa.baidu.com/forum/wh%3D35%2C35/sign=e63c9881c2cec3fd8b6baf76e3a4e70a/bd3eb13533fa828bf930f8aefc1f4134970a5a6f.jpg",
+      "members": "8539",
+      "threads": "1740",
+      "posts": "",
+      "forum_id": 24003
+    },
+    "pixiv交流": {
+      "desc": "一个喜欢pixiv且有意思的吧",
+      "desc_en": "",
+      "category": "动漫/次元文化",
+      "category_en": "",
+      "fpic": "https://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=d4777b9046da81cb4ee687cf625db82b/58ee3d6d55fbb2fb3a0fcb76584a20a44623dcaa.jpg?tbpicau=2026-12-16-05_294fa93f2726702c0031af5f17998bee",
+      "avatar": "https://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=d4777b9046da81cb4ee687cf625db82b/58ee3d6d55fbb2fb3a0fcb76584a20a44623dcaa.jpg?tbpicau=2026-12-16-05_294fa93f2726702c0031af5f17998bee",
+      "members": "14206",
+      "threads": "936",
+      "posts": "",
+      "forum_id": 22612429
     }
   }
 }
