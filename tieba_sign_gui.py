@@ -50,6 +50,8 @@ SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角)
 APP_VERSION = "v1.1.3"
+# GitHub 仓库主页(最新版本提示框提供入口)
+REPO_URL = "https://github.com/Jmjbi/tieba-sign"
 
 # ---------- 界面文案双语字典 ----------
 TRANS = {
@@ -70,6 +72,7 @@ TRANS = {
         "cloud_empty_list": "当前列表为空，暂无可补全的贴吧。",
         "auto_on": "自动签到：开",
         "auto_off": "自动签到：关",
+        "auto_tip": "开启后：程序启动或切换账户时，都会自动签到一次。",
         "group_a": "A · 关注的吧",
         "group_b": "B · 事件窗口",
         "refresh_btn": "获取贴吧信息",
@@ -84,6 +87,7 @@ TRANS = {
         "update_latest": "当前已是最新版本（%s）。",
         "update_new": "发现新版本 %s（当前 %s）。\n前往 Release 页面下载更新。",
         "update_open": "打开下载页",
+        "update_repo": "访问仓库",
         "update_error": "检查更新失败：%s",
         "update_network": "网络连接失败，请检查网络后重试。",
         "status_ready": "就绪",
@@ -293,6 +297,7 @@ TRANS = {
         "cloud_empty_list": "The list is empty; nothing to fill.",
         "auto_on": "Auto sign: On",
         "auto_off": "Auto sign: Off",
+        "auto_tip": "When enabled, signs in automatically on startup and after switching accounts.",
         "group_a": "A · Followed forums",
         "group_b": "B · Event log",
         "refresh_btn": "Refresh info",
@@ -307,6 +312,7 @@ TRANS = {
         "update_latest": "You're on the latest version (%s).",
         "update_new": "A new version %s is available (current %s).\nOpen the release page to download.",
         "update_open": "Open page",
+        "update_repo": "Open repository",
         "update_error": "Failed to check for updates: %s",
         "update_network": "Network error; check your connection and try again.",
         "status_ready": "Ready",
@@ -1386,6 +1392,7 @@ class MainWindow(QMainWindow):
         self.btn_auto = QPushButton(self.t("auto_off"))
         self.btn_auto.setCheckable(True)
         self.btn_auto.setMinimumHeight(32)
+        self.btn_auto.setToolTip(self.t("auto_tip"))
         topbar.addWidget(self.btn_auto)
         root.addLayout(topbar)
 
@@ -2430,8 +2437,7 @@ class MainWindow(QMainWindow):
         auto = getattr(self, "_update_auto", False)
         if status == "latest":
             if not auto:
-                self._show_message(self.t("tip"),
-                                   self.t("update_latest", res.get("version", APP_VERSION)))
+                self._show_update_latest(res.get("version", APP_VERSION))
         elif status == "new":
             self._show_update_new(res.get("version", ""), res.get("url", ""))
         else:
@@ -2450,6 +2456,17 @@ class MainWindow(QMainWindow):
         box.exec()
         if box.clickedButton() is btn_open and url:
             QDesktopServices.openUrl(QUrl(url))
+
+    def _show_update_latest(self, version):
+        box = QMessageBox(self)
+        box.setWindowTitle(self.t("tip"))
+        box.setText(self.t("update_latest", version))
+        box.setIcon(QMessageBox.Information)
+        btn_repo = box.addButton(self.t("update_repo"), QMessageBox.AcceptRole)
+        box.addButton(self.t("msg_ok"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is btn_repo:
+            QDesktopServices.openUrl(QUrl(REPO_URL))
 
     def on_quit(self):
         """退出: 有成功签到单击退出; 否则需三击确认。"""
