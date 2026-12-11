@@ -48,6 +48,17 @@ ACCOUNTS_DIR = os.path.join(BASE_DIR, "accounts")
 MAX_ACCOUNTS = 6
 # 方案 B 激进串行: 吧间随机间隔档(秒), 近乎无间隔, 风控风险较高
 B_AGGRESSIVE_DELAY = (0.0, 0.5)
+# 方案 C 并发: 默认并行线程数(可在 config.concurrency 覆盖, 收敛在 1-8)
+C_CONCURRENCY = 3
+
+
+def _norm_concurrency(v) -> int:
+    """并发线程数归一: 非法值回落默认, 收敛 1-8。"""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return C_CONCURRENCY
+    return max(1, min(8, n))
 _current_account = "default"
 
 
@@ -85,6 +96,29 @@ def _order_path() -> str:
 
 def _translate_path() -> str:
     return os.path.join(_acc_dir(), "translate_cache.json")
+
+
+def _load_json(path: str, default):
+    """读取 JSON 缓存; 缺失/损坏/类型不符时返回 default。"""
+    if not os.path.exists(path):
+        return default
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, type(default)) else default
+    except Exception:
+        return default
+
+
+def _save_json(path: str, obj, guard: bool = False) -> None:
+    """写 JSON 缓存; guard=True 时在待清理状态下不落盘。"""
+    if guard and _pending_clear:
+        return
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
 # 旧版本把这些缓存平铺在根目录; 首次按账户布局时复制进首个账户目录
 _LEGACY_CACHE_FILES = [
@@ -147,12 +181,43 @@ def load_cache() -> dict:
 
 
 def save_cache(done: list) -> None:
+    _save_json(_cache_path(), {"date": _today_str(), "done": list(done)})
+
+
+def account_cache_today(aid: str) -> bool:
+    """指定账户今日关注的吧是否都已有签到记录; 快照缺失/损坏时退回账户级 date 判断。
+
+    缓存缺失、非今日, 或快照中存在未在 done 列表内的吧 -> False;
+    快照缺失/损坏时按账户级已处理看待(避免无快照时死循环卡在同一账户)。
+    """
+    if not aid or aid == "default":
+        return False
+    cache_path = os.path.join(ACCOUNTS_DIR, aid, "cache.json")
+    snap_path = os.path.join(ACCOUNTS_DIR, aid, "forum_list_cache.json")
+    if not os.path.exists(cache_path):
+        return False
     try:
-        with open(_cache_path(), "w", encoding="utf-8") as f:
-            json.dump({"date": _today_str(), "done": list(done)},
-                      f, ensure_ascii=False, indent=2)
+        with open(cache_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or data.get("date") != _today_str():
+            return False
+        done = {str(x) for x in data.get("done", [])}
     except Exception:
-        pass
+        return False
+    if not os.path.exists(snap_path):
+        return True
+    try:
+        with open(snap_path, "r", encoding="utf-8") as f:
+            snap = json.load(f)
+        if not isinstance(snap, list):
+            return True
+        for f in snap:
+            name = f.get("name") if isinstance(f, dict) else None
+            if name and name not in done:
+                return False
+        return True
+    except Exception:
+        return True
 
 
 def is_done_today(cache: dict, name: str) -> bool:
@@ -168,46 +233,20 @@ def mark_done(cache: dict, name: str) -> None:
 # ---------- 头像永久缓存(不按日期失效; 落盘后跨天/重启复用) ----------
 def load_avatar_meta() -> dict:
     """读取 吧名 -> {file, url, updated} 映射; 损坏或缺失返回空结构。"""
-    if not os.path.exists(AVATAR_CACHE_PATH):
-        return {}
-    try:
-        with open(AVATAR_CACHE_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    return _load_json(AVATAR_CACHE_PATH, {})
 
 
 def save_avatar_meta(meta: dict) -> None:
-    if _pending_clear:
-        return
-    try:
-        with open(AVATAR_CACHE_PATH, "w", encoding="utf-8") as f:
-            json.dump(meta, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    _save_json(AVATAR_CACHE_PATH, meta, guard=True)
 
 
 # ---------- 贴吧元信息永久缓存(描述/帖子数/分类/头像链接, 按吧名落盘) ----------
 def load_meta_cache() -> dict:
-    if not os.path.exists(_meta_path()):
-        return {}
-    try:
-        with open(_meta_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    return _load_json(_meta_path(), {})
 
 
 def save_meta_cache(mp: dict) -> None:
-    if _pending_clear:
-        return
-    try:
-        with open(_meta_path(), "w", encoding="utf-8") as f:
-            json.dump(mp, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    _save_json(_meta_path(), mp, guard=True)
 
 
 def get_cached_meta(name: str):
@@ -235,24 +274,11 @@ def _thread_count_path() -> str:
 
 
 def load_thread_counts() -> dict:
-    if not os.path.exists(_thread_count_path()):
-        return {}
-    try:
-        with open(_thread_count_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    return _load_json(_thread_count_path(), {})
 
 
 def save_thread_counts(mp: dict) -> None:
-    if _pending_clear:
-        return
-    try:
-        with open(_thread_count_path(), "w", encoding="utf-8") as f:
-            json.dump(mp, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    _save_json(_thread_count_path(), mp, guard=True)
 
 
 def _parse_count(v):
@@ -264,28 +290,16 @@ def _parse_count(v):
 
 # ---------- 中文 -> 英文 翻译缓存(按账户隔离; 仅 EN 界面使用) ----------
 def load_translate_cache() -> dict:
-    if not os.path.exists(_translate_path()):
-        return {}
-    try:
-        with open(_translate_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    return _load_json(_translate_path(), {})
 
 
 def save_translate_cache(mp: dict) -> None:
-    if _pending_clear:
-        return
-    try:
-        with open(_translate_path(), "w", encoding="utf-8") as f:
-            json.dump(mp, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    _save_json(_translate_path(), mp, guard=True)
 
 
 # 贴吧常见分类(一级/二级)中英对照; 未命中的分类再走在线翻译
 CATEGORY_ZH_EN = {
+    # 一级大类
     "搞笑": "Fun", "情感": "Emotional", "社会": "Society", "动漫": "Anime",
     "游戏": "Games", "体育": "Sports", "汽车": "Cars", "科技": "Tech",
     "音乐": "Music", "影视": "Film & TV", "文学": "Literature", "时尚": "Fashion",
@@ -293,6 +307,55 @@ CATEGORY_ZH_EN = {
     "军事": "Military", "历史": "History", "科学": "Science", "女性": "Women",
     "青少年": "Youth", "个人记录": "Personal", "次元文化": "ACG",
     "社会事件及话题": "Social events", "娱乐": "Entertainment", "动漫周边": "Anime merch",
+    # 二级细分词
+    "单机与主机游戏": "Console & PC Games", "网络游戏": "Online Games",
+    "手机游戏": "Mobile Games", "桌游与休闲游戏": "Board & Casual Games",
+    "电子竞技及选手": "Esports & Players", "其他游戏及话题": "Other Games & Topics",
+    "游戏角色": "Game Characters", "游戏主播及平台": "Streamers & Platforms",
+    "游戏交易及功能": "Game Trading & Features",
+    "数码": "Digital Devices", "电脑及硬件": "Computers & Hardware",
+    "软件及互联网产品": "Software & Internet", "手机平板": "Phones & Tablets",
+    "程序设计及人工智能": "Programming & AI", "数码家电": "Digital Appliances",
+    "数码话题": "Digital Topics", "相机": "Cameras", "耳机": "Headphones",
+    "器材摄影": "Camera Gear", "航空航天": "Aerospace",
+    "日本动漫": "Japanese Anime", "国产动漫": "Chinese Animation",
+    "动漫角色": "Anime Characters", "动漫同人": "Anime Doujin",
+    "娱乐明星": "Celebrities", "明星": "Celebrities", "综艺": "Variety Shows",
+    "娱乐明星话题": "Celebrity Topics", "网络红人": "Internet Influencers",
+    "影视综": "Film & TV Variety", "电视剧": "TV Series", "电影": "Movies",
+    "纪录片": "Documentaries", "影视话题": "Film & TV Topics",
+    "综合体育": "General Sports", "国际足球": "International Football",
+    "国内足球": "Domestic Football", "NBA": "NBA",
+    "奇幻·玄幻小说": "Fantasy & Xianxia Novels", "文学话题": "Literature Topics",
+    "古典文学": "Classic Literature", "国学": "Chinese Classics",
+    "科幻文学": "Sci-Fi Literature", "作家": "Writers", "美食介绍": "Food Guides",
+    "行业": "Industries", "文化": "Culture", "职业交流": "Career Exchange",
+    "教育": "Education",
+    "星座运势": "Horoscopes", "人文学科": "Humanities", "财经": "Finance",
+    "艺术": "Art", "品牌企业": "Brands & Companies", "动物": "Animals",
+    "学校话题": "School Topics", "自然学科": "Natural Sciences",
+    "金融服务及产品": "Financial Services", "乐器乐理": "Instruments & Music Theory",
+    "算命解梦": "Fortune Telling & Dreams", "绘画": "Painting",
+    "个人贴吧": "Personal Forums", "其他生活话题": "Other Life Topics",
+    "职业考试": "Professional Exams", "萌宠": "Pets", "植物": "Plants",
+    "舞蹈": "Dance", "两性关系": "Relationships", "其他情感话题": "Other Emotional Topics",
+    "人际关系": "Interpersonal Relations", "摄影": "Photography",
+    "其他汽车相关": "Other Auto Topics", "风水": "Feng Shui",
+    "潮玩": "Designer Toys", "烟酒饮料": "Tobacco, Alcohol & Drinks",
+    "生活服务业": "Personal Services", "野生动物": "Wildlife", "民俗": "Folklore",
+    "美图分享": "Photo Sharing", "招聘兼职": "Jobs & Part-time",
+    "景点介绍": "Scenic Spots", "其他旅行相关": "Other Travel Topics",
+    "历史综合": "General History", "音乐话题": "Music Topics",
+    "潮流时尚": "Street Fashion", "传统工艺": "Traditional Crafts",
+    "理财": "Personal Finance", "摩托车": "Motorcycles", "骑行": "Cycling",
+    "塔罗牌": "Tarot", "手工艺": "Handicrafts", "其他动物": "Other Animals",
+    "多肉植物": "Succulents", "观赏花卉": "Ornamental Flowers", "书法": "Calligraphy",
+    "出国留学": "Studying Abroad", "交通工具": "Vehicles", "现代舞": "Modern Dance",
+    "交通运输业": "Transport Industry", "金融组织机构": "Financial Institutions",
+    "自然植物": "Native Plants", "街舞": "Street Dance", "家居": "Home & Living",
+    "生活家具": "Home Furniture", "商务服务业": "Business Services",
+    "舞蹈基础": "Dance Basics", "华语流行音乐": "Mandarin Pop",
+    "机械制造": "Machinery Manufacturing", "徒步": "Hiking", "工业": "Industry",
 }
 
 TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
@@ -343,7 +406,7 @@ def translate_text(text: str, target: str = "en") -> str:
         return text
 
 
-def localize_meta(meta: dict, lang: str, sess=None) -> dict:
+def localize_meta(meta: dict, lang: str) -> dict:
     """按界面语言回填显示用 desc/category。
 
     - zh: 直接使用原始中文;
@@ -506,25 +569,14 @@ SNAPSHOT_FIELDS = ("name", "exp", "level", "title", "desc", "desc_en",
 def load_list_snapshot() -> list:
     if _pending_clear:
         return []
-    if not os.path.exists(_snapshot_path()):
-        return []
-    try:
-        with open(_snapshot_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    return _load_json(_snapshot_path(), [])
 
 
 def save_list_snapshot(forums: list) -> None:
     if _pending_clear:
         return
-    try:
-        slim = [{k: f.get(k, "") for k in SNAPSHOT_FIELDS} for f in forums]
-        with open(_snapshot_path(), "w", encoding="utf-8") as f:
-            json.dump(slim, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    slim = [{k: f.get(k, "") for k in SNAPSHOT_FIELDS} for f in forums]
+    _save_json(_snapshot_path(), slim)
 
 
 def _avatar_ext_from_bytes(b: bytes) -> str:
@@ -548,32 +600,41 @@ def _avatar_file(name: str, ext: str) -> str:
     return os.path.join(AVATAR_DIR, "%s.%s" % (h, ext or "jpg"))
 
 
-def get_cached_avatar(name: str):
-    """本地已缓存且文件有效则返回路径, 否则 None。"""
-    if _pending_clear:
-        return None
-    meta = load_avatar_meta()
-    info = meta.get(name)
-    if not info or not isinstance(info, dict):
-        return None
-    path = os.path.join(AVATAR_DIR, info.get("file", ""))
-    if os.path.exists(path) and os.path.getsize(path) > 0:
-        return path
-    return None
+def _suggest_rows(sess: requests.Session, name: str) -> list:
+    """请求建议接口并返回 search_data 行; 请求/解析失败返回空列表。"""
+    try:
+        resp = sess.get(SUGGESTION_URL, params={"word": name}, timeout=10)
+        data = resp.json()
+        return (data.get("query_match") or {}).get("search_data", []) or []
+    except Exception:
+        return []
+
+
+# 帖数短 TTL 内存缓存: 进程内复用上次取到的帖数, 避免短时重复刷新都打建议接口;
+# 不写盘, 重启后重新联网一次。结构 name -> (时间戳, 帖数字符串)
+_thread_num_cache = {}
+_THREAD_NUM_TTL = 1800  # 秒(30 分钟)
+
+
+def _thread_num_with_cache(sess: requests.Session, name: str, fallback: str):
+    """TTL 内复用缓存帖数; 过期联网取最新, 失败回退 fallback 旧值并抑制本轮周期重试。"""
+    now = time.time()
+    hit = _thread_num_cache.get(name)
+    if hit and now - hit[0] < _THREAD_NUM_TTL:
+        return hit[1]
+    t = _fetch_thread_num(sess, name)
+    if t is None:
+        t = fallback
+    _thread_num_cache[name] = (now, t)
+    return t
 
 
 def _fetch_thread_num(sess: requests.Session, name: str):
     """联网取最新总帖数字符串; 未取到或请求失败返回 None, 由调用方保留旧值。"""
-    try:
-        resp = sess.get(SUGGESTION_URL, params={"word": name}, timeout=10)
-        data = resp.json()
-        rows = (data.get("query_match") or {}).get("search_data", []) or []
-        for item in rows:
-            if item.get("fname") == name:
-                v = str(item.get("thread_num") or "")
-                return v if v else None
-    except Exception:
-        pass
+    for item in _suggest_rows(sess, name):
+        if item.get("fname") == name:
+            v = str(item.get("thread_num") or "")
+            return v if v else None
     return None
 
 
@@ -590,31 +651,24 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) ->
         for k in ("fpic", "desc", "desc_en", "threads",
                   "category", "category_en"):
             cached.setdefault(k, "")
-        # 帖数易变, 每次刷新联网取最新; 失败则保留缓存旧值
-        t = _fetch_thread_num(sess, name)
-        if t is not None:
-            cached["threads"] = t
+        # 帖数易变, 短 TTL 内复用上次结果, 过期才联网; 失败则保留缓存旧值
+        cached["threads"] = _thread_num_with_cache(
+            sess, name, cached.get("threads", ""))
         return cached
 
     meta = {"fpic": "", "desc": "", "desc_en": "",
             "threads": "", "category": "", "category_en": ""}
     hit = False
-    try:
-        resp = sess.get(SUGGESTION_URL, params={"word": name}, timeout=10)
-        data = resp.json()
-        rows = (data.get("query_match") or {}).get("search_data", []) or []
-        for item in rows:
-            if item.get("fname") == name:
-                meta["fpic"] = str(item.get("fpic") or "")
-                meta["desc"] = str(item.get("forum_desc") or "")
-                meta["threads"] = str(item.get("thread_num") or "")
-                c1 = str(item.get("fclass1") or "")
-                c2 = str(item.get("fclass2") or "")
-                meta["category"] = "/".join(x for x in (c1, c2) if x)
-                hit = True
-                break
-    except Exception:
-        pass
+    for item in _suggest_rows(sess, name):
+        if item.get("fname") == name:
+            meta["fpic"] = str(item.get("fpic") or "")
+            meta["desc"] = str(item.get("forum_desc") or "")
+            meta["threads"] = str(item.get("thread_num") or "")
+            c1 = str(item.get("fclass1") or "")
+            c2 = str(item.get("fclass2") or "")
+            meta["category"] = "/".join(x for x in (c1, c2) if x)
+            hit = True
+            break
 
     # 仅在确实取到有效信息时回写缓存, 避免把失败空结果固化
     if hit:
@@ -638,13 +692,22 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
     """
     own_mp = avatar_mp is None
     if own_mp:
-        cached = get_cached_avatar(name)
+        mp = load_avatar_meta()
+        info = mp.get(name)
     else:
-        info = avatar_mp.get(name)
-        path = os.path.join(AVATAR_DIR, info.get("file", "")) if isinstance(info, dict) else ""
-        cached = path if path and os.path.exists(path) and os.path.getsize(path) > 0 else None
+        mp = avatar_mp
+        info = mp.get(name)
+    if isinstance(info, dict):
+        path = os.path.join(AVATAR_DIR, info.get("file", ""))
+        cached = path if os.path.exists(path) and os.path.getsize(path) > 0 else None
+    else:
+        info, cached = {}, None
     if cached and not force:
-        return cached
+        cached_url = info.get("url", "")
+        # local: 用户本地上传, 不被网络 fpic 覆盖; 无 fpic 或链接一致才复用,
+        # 网络头像链接更换则继续走下载刷新。
+        if cached_url == "local" or not fpic or cached_url == fpic:
+            return cached
 
     url = fpic or fetch_forum_meta(sess, name).get("fpic", "")
     if not url:
@@ -669,12 +732,9 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
             "url": url,
             "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
+        mp[name] = meta_entry
         if own_mp:
-            mp = load_avatar_meta()
-            mp[name] = meta_entry
             save_avatar_meta(mp)
-        else:
-            avatar_mp[name] = meta_entry
         return path
     except Exception as e:
         if logger:
@@ -854,6 +914,19 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
         return stats
 
     meta_mp = load_meta_cache()
+    # 自定义描述与头像映射循环外一次性读入内存复用, 避免逐吧重复读盘
+    desc_map = load_desc_map()
+    avatar_mp = load_avatar_meta()
+
+    def _avatar_cached(name: str) -> bool:
+        if _pending_clear:
+            return False
+        info = avatar_mp.get(name)
+        if not isinstance(info, dict):
+            return False
+        path = os.path.join(AVATAR_DIR, info.get("file", ""))
+        return os.path.exists(path) and os.path.getsize(path) > 0
+
     for f in forums:
         if not isinstance(f, dict):
             continue
@@ -875,7 +948,7 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
             cached = {}
 
         # 描述补缺: 用户自定义描述优先, 本地已有描述不被云端覆盖
-        custom = load_custom_desc(name)
+        custom = desc_map.get(name, "")
         if not custom and not str(cached.get("desc") or "").strip() and desc:
             cached.setdefault("fpic", fpic)
             cached["desc"] = desc
@@ -895,7 +968,7 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
             stats["desc"].append(name)
 
         # 头像补缺: 本地无有效头像缓存才下载
-        if not get_cached_avatar(name):
+        if not _avatar_cached(name):
             avatar_url = _resolve_cloud_avatar_url(
                 str(entry.get("avatar") or entry.get("fpic") or ""))
             if avatar_url:
@@ -910,22 +983,11 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
 
 # ---------- 自定义描述映射(原始吧名 -> 用户编辑的描述, 永久保存) ----------
 def load_desc_map() -> dict:
-    if not os.path.exists(_desc_path()):
-        return {}
-    try:
-        with open(_desc_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    return _load_json(_desc_path(), {})
 
 
 def save_desc_map(mp: dict) -> None:
-    try:
-        with open(_desc_path(), "w", encoding="utf-8") as f:
-            json.dump(mp, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    _save_json(_desc_path(), mp)
 
 
 def set_desc(name: str, text: str) -> None:
@@ -955,11 +1017,7 @@ def load_order() -> list:
 
 
 def save_order(order: list) -> None:
-    try:
-        with open(_order_path(), "w", encoding="utf-8") as f:
-            json.dump(list(order), f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    _save_json(_order_path(), list(order))
 
 
 # 各等级累计所需经验阈值(升到该等级至少需要的经验值), 取自贴吧等级对照表
@@ -1069,25 +1127,28 @@ RISK_KEYWORDS = ("验证码", "captcha", "频繁", "稍后再试", "操作过快
 SIGNED_KEYWORDS = ("已经签过", "已签到", "签过了", "今日已签", "already signed")
 
 
-def setup_logger() -> logging.Logger:
+def _new_file_logger(name: str, path: str, stream: bool = False) -> logging.Logger:
+    """构造写文件的 logger; stream=True 时附加 stdout 输出通道。"""
     os.makedirs(LOG_DIR, exist_ok=True)
+    lg = logging.getLogger(name)
+    lg.setLevel(logging.INFO)
+    lg.handlers.clear()
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+    fh = logging.FileHandler(path, encoding="utf-8")
+    fh.setFormatter(fmt)
+    lg.addHandler(fh)
+    if stream:
+        ch = logging.StreamHandler(sys.stdout)
+        ch.setFormatter(fmt)
+        lg.addHandler(ch)
+    return lg
+
+
+def setup_logger() -> logging.Logger:
     log_path = os.path.join(
         LOG_DIR, "sign_%s.log" % datetime.now().strftime("%Y%m%d_%H%M%S")
     )
-    logger = logging.getLogger("tieba_sign")
-    logger.setLevel(logging.INFO)
-    logger.handlers.clear()
-
-    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-
-    fh = logging.FileHandler(log_path, encoding="utf-8")
-    fh.setFormatter(fmt)
-    logger.addHandler(fh)
-
-    ch = logging.StreamHandler(sys.stdout)
-    ch.setFormatter(fmt)
-    logger.addHandler(ch)
-
+    logger = _new_file_logger("tieba_sign", log_path, stream=True)
     logger.info("日志文件: %s", log_path)
     return logger
 
@@ -1097,15 +1158,9 @@ def make_file_logger(tag: str = "sign") -> tuple:
 
     返回 (logger, path); logging 模块线程安全, 可在 Worker 线程内调用。
     """
-    os.makedirs(LOG_DIR, exist_ok=True)
     path = os.path.join(LOG_DIR, "%s_%s.log" % (
         tag, datetime.now().strftime("%Y%m%d_%H%M%S")))
-    fh = logging.FileHandler(path, encoding="utf-8")
-    fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
-    lg = logging.getLogger("tieba_sign_file_%s" % os.path.basename(path))
-    lg.setLevel(logging.INFO)
-    lg.handlers.clear()
-    lg.addHandler(fh)
+    lg = _new_file_logger("tieba_sign_file_%s" % os.path.basename(path), path)
     return lg, path
 
 
@@ -1129,6 +1184,8 @@ def _read_raw() -> dict:
         raw.setdefault("min_delay", B_AGGRESSIVE_DELAY[0])
         raw.setdefault("max_delay", B_AGGRESSIVE_DELAY[1])
         raw.setdefault("sign_api", "mobile")
+        raw.setdefault("scheme", "B")
+        raw.setdefault("concurrency", C_CONCURRENCY)
         _write_raw(raw)
         return raw
     try:
@@ -1325,6 +1382,8 @@ def load_config() -> dict:
         "min_delay": raw.get("min_delay", B_AGGRESSIVE_DELAY[0]),
         "max_delay": raw.get("max_delay", B_AGGRESSIVE_DELAY[1]),
         "sign_api": raw.get("sign_api", "mobile"),
+        "scheme": "C" if str(raw.get("scheme", "B")).upper() == "C" else "B",
+        "concurrency": _norm_concurrency(raw.get("concurrency")),
         "BDUSS": acc.get("BDUSS", "") if acc else "",
         "STOKEN": acc.get("STOKEN", "") if acc else "",
         "account_id": acc.get("id", "") if acc else "",
@@ -1412,6 +1471,7 @@ def fetch_followed(sess: requests.Session, logger: logging.Logger,
         m = pattern.search(row)
         return _clean_text(m.group(idx)) if m else ""
 
+    skipped_empty = 0
     while True:
         resp = sess.get(LIKE_LIST_URL, params={"pn": page}, timeout=10)
         if _redirected_to_login(resp):
@@ -1424,6 +1484,7 @@ def fetch_followed(sess: requests.Session, logger: logging.Logger,
         for row in rows:
             name = _group(name_title_re, row) or _group(name_text_re, row)
             if not name:
+                skipped_empty += 1
                 continue
             if name in seen:
                 continue
@@ -1441,6 +1502,8 @@ def fetch_followed(sess: requests.Session, logger: logging.Logger,
         page += 1
         if page > 50:  # 分页保护, 防止异常死循环
             break
+    if not forums and skipped_empty and logger:
+        logger.warning("关注列表未解析到吧名(跳过 %d 行), 页面结构可能已变化或登录态异常。", skipped_empty)
     if lang == "en":
         logger.info("Fetched %d followed forums.", len(forums))
     else:
@@ -1509,6 +1572,9 @@ def _parse_sign_result(data: dict) -> tuple:
         raw_msg = err.get("error_msg")
     error_msg = str(raw_msg or "未知错误")
 
+    # 风控关键词命中(后续风控判定与兜底风险标记复用同一结果)
+    risk_hit = any(k in error_msg for k in RISK_KEYWORDS)
+
     # 1) 本次签到成功: 有 user_info, 或 PC 返回 no=0
     if user_info or error_code == "0":
         return "success", "签到成功", False, user_info or {}
@@ -1518,12 +1584,11 @@ def _parse_sign_result(data: dict) -> tuple:
         return "signed", "今日已签到", False, {}
 
     # 3) 风控/限频: mobile 340011、PC 1102, 或文案命中风控关键词; 中止批量签到
-    if error_code in ("340011", "1102") or any(k in error_msg for k in RISK_KEYWORDS):
+    if error_code in ("340011", "1102") or risk_hit:
         return "failed", "error_code=%s %s" % (error_code, error_msg), True, {}
 
     # 4) 其他真实失败: 目录异常/未加入或等级不够/未知码等
-    risk = any(k in error_msg for k in RISK_KEYWORDS)
-    return "failed", "error_code=%s %s" % (error_code or "-", error_msg), risk, {}
+    return "failed", "error_code=%s %s" % (error_code or "-", error_msg), risk_hit, {}
 
 
 def sign_mobile(sess: requests.Session, tbs: str, kw: str) -> dict:
@@ -1531,7 +1596,10 @@ def sign_mobile(sess: requests.Session, tbs: str, kw: str) -> dict:
     sign = hashlib.md5(sign_str.encode("utf-8")).hexdigest()
     payload = {"kw": kw, "tbs": tbs, "sign": sign}
     resp = sess.post(SIGN_MOBILE_URL, data=payload, timeout=10)
-    return resp.json()
+    try:
+        return resp.json()
+    except ValueError:
+        return {"error_msg": "非 JSON 响应: %s" % resp.text[:120]}
 
 
 def sign_pc(sess: requests.Session, tbs: str, kw: str) -> dict:

@@ -49,7 +49,7 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角)
-APP_VERSION = "v1.1.3"
+APP_VERSION = "v1.1.4"
 # GitHub 仓库主页(最新版本提示框提供入口)
 REPO_URL = "https://github.com/Jmjbi/tieba-sign"
 
@@ -244,7 +244,8 @@ TRANS = {
         "status_click_exit": "再点击 %d 次退出程序。",
         "quit_confirm": "退出程序（再点 %d 次）",
         "auto_exit_title": "签到完成",
-        "auto_exit_text": "自动签到已完成。%d 秒内点击「取消」可留在程序，否则程序将自动退出。",
+        "auto_switch_text": "自动签到已完成。账户「%s」今日尚未签到，%d 秒内点击「取消」可留在程序，否则将自动切换到该账户并签到。",
+        "auto_finish_text": "%d 秒内无操作将自动退出；点击「确定」关闭提示，点击「退出」退出程序。",
         "sign_done_title": "签到结束",
         "sign_stopped_title": "已停止签到",
         "sign_quit": "退出",
@@ -469,7 +470,8 @@ TRANS = {
         "status_click_exit": "Click %d more time(s) to exit.",
         "quit_confirm": "Exit (%d more)",
         "auto_exit_title": "Signing done",
-        "auto_exit_text": "Auto sign finished. Click Cancel within %d s to stay; otherwise the app exits.",
+        "auto_switch_text": "Auto sign finished. Account \"%s\" is not signed today. Click Cancel within %d s to stay; otherwise it will be switched to and signed.",
+        "auto_finish_text": "The app exits automatically in %d s if idle. Click OK to dismiss, or Exit to quit.",
         "sign_done_title": "Finished",
         "sign_stopped_title": "Stopped",
         "sign_quit": "Exit",
@@ -619,8 +621,6 @@ class LoginImportDialog(QDialog):
         self.lang = lang
         self.setWindowTitle(_tr(lang, "import_dlg_title"))
         self.resize(960, 700)
-        self._bduss = ""
-        self._stoken = ""
         # cookieStore 不提供全量读取接口, 在 cookieAdded 信号里累积 name->value
         self._cookies = {}
 
@@ -681,7 +681,6 @@ class LoginImportDialog(QDialog):
             if not bduss:
                 self.status.setText(_tr(self.lang, "import_no_bduss"))
                 return
-            self._bduss, self._stoken = bduss, stoken
             self.status.setText(_tr(self.lang, "import_done"))
             self.captured.emit(bduss, stoken, dict(self._cookies))
             self.accept()
@@ -706,7 +705,6 @@ class ForumRow(QFrame):
         self.desc_en = desc_en or ""
         self.category_zh = category or ""
         self.category_en = category_en or ""
-        self.default_desc = desc or ""
         self.avatar_path = avatar or ""
         self.threads = threads
         self.exp = exp
@@ -985,15 +983,19 @@ class _SortListWidget(QListWidget):
             bar.setValue(bar.value() + bar.singleStep() * self.STEP)
 
 
-class FetchWorker(QThread):
-    """后台拉取关注列表。"""
-
-    forums_ready = Signal(dict)
-    failed = Signal(str)
+class _LangWorker(QThread):
+    """带语言标记的 QThread 公共基类。"""
 
     def __init__(self, lang="zh", parent=None):
         super().__init__(parent)
         self.lang = lang
+
+
+class FetchWorker(_LangWorker):
+    """后台拉取关注列表。"""
+
+    forums_ready = Signal(dict)
+    failed = Signal(str)
 
     def run(self):
         try:
@@ -1025,7 +1027,7 @@ class FetchWorker(QThread):
                 # 元信息/头像均为永久缓存: 命中本地缓存直接复用, 未命中才联网补取
                 meta = main.fetch_forum_meta(sess, f["name"], meta_mp=meta_mp)
                 meta["name"] = f["name"]
-                main.localize_meta(meta, self.lang, sess)
+                main.localize_meta(meta, self.lang)
                 f["desc"] = meta.get("desc", "")
                 f["desc_en"] = meta.get("desc_en", "")
                 f["threads"] = meta.get("threads", "")
@@ -1146,10 +1148,13 @@ class SignWorker(QThread):
         stats = {"success": 0, "signed": 0, "failed": 0}
         failures = []
         results = []
-        risk = False
+        risk_state = {"hit": False}
         stub = _LogStub(lambda m: self.log.emit(m))
         total = len(self.targets)
         state = {"latest_map": None}  # 签后重拉整份列表缓存, 整轮惰性拉取一次复用
+        lock = threading.Lock()  # C 并发档: 聚合 stats/failures/results 与惰性拉取的互斥锁
+        scheme = self.cfg.get("scheme", "B")
+        workers = max(1, int(self.cfg.get("concurrency", 3)))
 
         def _fallback(t):
             # 永久缓存存的是签前基准快照: 有记录则以签前值为准回填日志基准,
@@ -1177,12 +1182,14 @@ class SignWorker(QThread):
                 # 仅当服务端已入账、新值确实高于估算时采纳; 入账延迟下重拉仍是旧值, 不回退覆盖估算。
                 est_exp = self._estimate_exp(old_exp, bonus)
                 if state["latest_map"] is None:
-                    state["latest_map"] = {}
-                    try:
-                        state["latest_map"] = {r["name"]: r
-                                              for r in main.fetch_followed(self.sess, stub, lang=self.lang)}
-                    except Exception:
-                        state["latest_map"] = {}
+                    with lock:
+                        if state["latest_map"] is None:
+                            state["latest_map"] = {}
+                            try:
+                                state["latest_map"] = {r["name"]: r
+                                                      for r in main.fetch_followed(self.sess, stub, lang=self.lang)}
+                            except Exception:
+                                state["latest_map"] = {}
                 row = state["latest_map"].get(kw, {})
                 row_exp = str(row.get("exp", "") or "").strip()
                 new_exp = row_exp if self._exp_gt(row_exp, est_exp) else est_exp
@@ -1202,12 +1209,10 @@ class SignWorker(QThread):
             else:
                 self.log.emit("-> %s" % self._loc_msg(msg))
 
-        # 方案 B: 激进串行
-        for idx, t in enumerate(self.targets, start=1):
-            # 手动停止: 当前这条签完即跳出, 不打断进行中的单次签到
-            if self._stop_event.is_set():
-                self.stopped = True
-                break
+        def _sign_one(idx, t):
+            # 派发前置: 已手动停止或风控命中则不再发起签到
+            if self._stop_event.is_set() or risk_state["hit"]:
+                return
             kw = t["name"]
             _fallback(t)
             t1 = time.perf_counter()
@@ -1217,26 +1222,43 @@ class SignWorker(QThread):
             except Exception as e:
                 status, msg, risk, info = "failed", _tr(self.lang, "log_uncaught", e), False, {}
             elapsed = (time.perf_counter() - t1) * 1000
-
-            stats[status] = stats.get(status, 0) + 1
-            if status == "failed":
-                failures.append((kw, msg))
-            results.append((kw, status))
-            self.file_log.info("(%d/%d) [%s] %s %.0f ms", idx, total, kw, status, elapsed)
+            with lock:
+                stats[status] = stats.get(status, 0) + 1
+                if status == "failed":
+                    failures.append((kw, msg))
+                results.append((kw, status))
+                self.file_log.info("(%d/%d) [%s] %s %.0f ms", idx, total, kw, status, elapsed)
+                if risk:
+                    risk_state["hit"] = True
             _render(idx, t, status, msg, info)
 
-            if risk:
+        if scheme == "C":
+            # 方案 C: 有限并发并行签到; 共享会话, 聚合经锁互斥, 日志随完成交错输出
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futures = [ex.submit(_sign_one, idx, t)
+                           for idx, t in enumerate(self.targets, start=1)]
+                for f in futures:
+                    f.result()
+            if risk_state["hit"]:
                 self.log.emit(_tr(self.lang, "log_risk"))
-                risk = True
-                break
-
-            if idx < total:
-                self.log.emit(SEP_LINE)
-                # 间隔等待可被停止请求立即唤醒
-                if self._stop_event.wait(random.uniform(self.cfg["min_delay"],
-                                                        self.cfg["max_delay"])):
+        else:
+            # 方案 B: 激进串行, 吧间随机间隔
+            for idx, t in enumerate(self.targets, start=1):
+                if self._stop_event.is_set():
                     self.stopped = True
                     break
+                _sign_one(idx, t)
+                if risk_state["hit"]:
+                    self.log.emit(_tr(self.lang, "log_risk"))
+                    break
+                if idx < total:
+                    self.log.emit(SEP_LINE)
+                    # 间隔等待可被停止请求立即唤醒
+                    if self._stop_event.wait(random.uniform(self.cfg["min_delay"],
+                                                            self.cfg["max_delay"])):
+                        self.stopped = True
+                        break
 
         if self._stop_event.is_set():
             self.stopped = True
@@ -1246,20 +1268,16 @@ class SignWorker(QThread):
         self.file_log.info("汇总: 成功 %d, 已签到 %d, 失败 %d%s",
                            stats["success"], stats["signed"], stats["failed"],
                            ", 手动停止" if self.stopped else "")
-        self.finished_run.emit(stats, failures, risk, results)
+        self.finished_run.emit(stats, failures, risk_state["hit"], results)
 
 
-class UpdateWorker(QThread):
+class UpdateWorker(_LangWorker):
     """后台检索 GitHub 最新 Release, 与本地版本号对比。"""
 
     result = Signal(dict)
 
     LATEST_URL = "https://api.github.com/repos/Jmjbi/tieba-sign/releases/latest"
     PAGE_URL = "https://github.com/Jmjbi/tieba-sign/releases/latest"
-
-    def __init__(self, lang="zh", parent=None):
-        super().__init__(parent)
-        self.lang = lang
 
     @staticmethod
     def _parse_ver(tag):
@@ -1347,6 +1365,7 @@ class MainWindow(QMainWindow):
         self._has_success = False   # 本次会话是否有成功签到
         self._quit_clicks = 0       # 未完成时退出按钮点击计数(三击退出)
         self._auto_run = False      # 本次是否由自动签到触发(结束后弹倒计时退出框)
+        self._auto_attempted = set()  # 本次自动轮签流程已尝试切换过的账户 id, 防止失败账户反复死循环
         self._forum_names = set()    # 当前列表吧名, 用于日志中把吧名标白
         # 全选/全不选逻辑态覆盖: None=各行以控件实际状态为准; True/False=逻辑上整体选中/未选,
         # 可视区外的勾选框暂不刷新视觉, 滚动进入视野时再补绘, 以此缓解批量绘制压力。
@@ -2334,6 +2353,7 @@ class MainWindow(QMainWindow):
             self._show_message(self.t("tip"), msg, QMessageBox.Warning)
             return
         main.save_accounts(accounts, aid)
+        self._auto_attempted.clear()
         self._apply_account()
         # 开启自动签到时, 切换账户并待列表获取完成后自动签到一次
         if main.get_auto_sign():
@@ -2341,12 +2361,9 @@ class MainWindow(QMainWindow):
 
     def _apply_quit_style(self):
         """退出按钮样式: 未完成签到为浅色(三击退出), 有成功签到后为白色(单击退出)。"""
-        if self._has_success:
-            self.btn_quit.setStyleSheet("color: #f0f0f0;")
-            self.btn_quit.setText(self.t("quit"))
-        else:
-            self.btn_quit.setStyleSheet("color: #7d828c;")
-            self.btn_quit.setText(self.t("quit"))
+        self.btn_quit.setText(self.t("quit"))
+        self.btn_quit.setStyleSheet(
+            "color: #f0f0f0;" if self._has_success else "color: #7d828c;")
 
     def on_cloud_fill(self):
         """手动触发: 从仓库云端索引补缺本地缺失的描述/头像; 默认离线, 仅此按钮发起云端请求。"""
@@ -2586,24 +2603,47 @@ class MainWindow(QMainWindow):
         self._auto_run = True
         self.on_start()
 
-    def _show_auto_exit_box(self):
-        """自动签到结束后的 6 秒倒计时警告框: 点「取消」留下, 超时未点则退出。"""
-        self._auto_run = False
+    def _next_pending_account(self):
+        """按账户顺序返回下一个今日尚未签到的账户 dict; 没有则返回 None。"""
+        accounts, current, _ = main.load_accounts()
+        for a in accounts:
+            aid = a.get("id")
+            if not aid or aid == current or aid in self._auto_attempted:
+                continue
+            if not main.account_cache_today(aid):
+                return a
+        return None
+
+    def _auto_switch_and_sign(self, aid):
+        """自动轮签: 切换到指定账户, 校验通过后重载并触发一次自动签到。"""
+        accounts, _, _ = main.load_accounts()
+        acc = next((a for a in accounts if a.get("id") == aid), None)
+        if acc is None:
+            return
+        self._auto_attempted.add(aid)
+        ok, msg = self._verify_credentials(
+            acc.get("BDUSS", ""), acc.get("STOKEN", ""), acc.get("cookies"))
+        if not ok:
+            self._append_log(msg, "error")
+            return  # 留在程序, 不再继续轮签
+        main.save_accounts(accounts, aid)
+        self._apply_account()
+        if main.get_auto_sign():
+            QTimer.singleShot(1000, self._maybe_auto_sign)
+
+    def _show_auto_switch_box(self, nxt):
+        """还有今日未签到账户: 3 秒无操作自动切换到下一个账户并签到; 点「取消」留在程序。"""
         box = QMessageBox(self)
         box.setWindowTitle(self.t("auto_exit_title"))
         box.setIcon(QMessageBox.Warning)
-        remain = 6
         btn_cancel = box.addButton(self.t("cancel"), QMessageBox.AcceptRole)
         box.setDefaultButton(btn_cancel)
 
+        remain = 3
+        label = nxt.get("label") or (nxt.get("id", "")[:6])
         state = {"remain": remain}
         cancelled = {"v": False}
         timer = QTimer(box)
-
-        def _force_quit():
-            # 兜底: 6 秒到点无论对话框状态如何, 直接退出程序
-            if not cancelled["v"]:
-                QApplication.quit()
 
         def _tick():
             state["remain"] -= 1
@@ -2611,18 +2651,86 @@ class MainWindow(QMainWindow):
                 timer.stop()
                 box.reject()  # 关闭对话框以结束 exec
                 return
-            box.setText(self.t("auto_exit_text", state["remain"]))
+            box.setText(self.t("auto_switch_text", label, state["remain"]))
 
-        box.setText(self.t("auto_exit_text", remain))
+        def _next_step():
+            # 兜底: 3 秒到点无论对话框状态如何, 自动切换续签
+            if not cancelled["v"]:
+                self._auto_switch_and_sign(nxt["id"])
+
+        box.setText(self.t("auto_switch_text", label, remain))
+        timer.timeout.connect(_tick)
+        timer.start(1000)
+        QTimer.singleShot(remain * 1000, _next_step)
+        box.exec()
+        timer.stop()
+        cancelled["v"] = box.clickedButton() is btn_cancel
+
+    def _show_auto_finish_box(self, summary):
+        """全部账户已签到: 6 秒无操作自动退出; 「退出」在左退出程序, 「确定」在右仅关闭提示。"""
+        dlg = QDialog(self)
+        dlg.setWindowTitle(self.t("sign_done_title"))
+        dlg.setModal(True)
+        lay = QVBoxLayout(dlg)
+
+        text = QLabel(summary)
+        text.setWordWrap(True)
+        lay.addWidget(text)
+
+        remain = 6
+        state = {"remain": remain}
+        cancelled = {"v": False}
+        timer = QTimer(dlg)
+
+        def _refresh():
+            text.setText(summary + "\n" + self.t("auto_finish_text", state["remain"]))
+
+        def _tick():
+            state["remain"] -= 1
+            if state["remain"] <= 0:
+                timer.stop()
+                dlg.done(0)
+                return
+            _refresh()
+
+        def _force_quit():
+            # 兜底: 6 秒到点无论对话框状态如何, 直接退出程序
+            if not cancelled["v"]:
+                QApplication.quit()
+
+        def _on_quit():
+            cancelled["v"] = True
+            QApplication.quit()
+
+        def _on_ok():
+            cancelled["v"] = True
+            dlg.accept()
+
+        row = QHBoxLayout()
+        btn_quit = QPushButton(self.t("sign_quit"))   # 左: 退出程序
+        btn_ok = QPushButton(self.t("sign_ok"))       # 右: 关闭提示
+        row.addWidget(btn_quit)
+        row.addStretch(1)
+        row.addWidget(btn_ok)
+        lay.addLayout(row)
+
+        btn_quit.clicked.connect(_on_quit)
+        btn_ok.clicked.connect(_on_ok)
+
+        _refresh()
         timer.timeout.connect(_tick)
         timer.start(1000)
         QTimer.singleShot(remain * 1000, _force_quit)
-        box.exec()
+        dlg.exec()
         timer.stop()
-        if box.clickedButton() is btn_cancel:
-            cancelled["v"] = True
+
+    def _auto_route_after_sign(self, summary):
+        """自动签到结束后分流: 还有未签账户则 3 秒切换续签, 否则弹 6 秒结束框。"""
+        nxt = self._next_pending_account()
+        if nxt is not None:
+            self._show_auto_switch_box(nxt)
         else:
-            QApplication.quit()
+            self._show_auto_finish_box(summary)
 
     # ---------- 开始签到 ----------
     def on_start(self):
@@ -2645,8 +2753,9 @@ class MainWindow(QMainWindow):
 
         # 当日已签到的吧直接跳过, 不重复操作
         self.cache = main.load_cache()
-        skipped = [t for t in targets if main.is_done_today(self.cache, t["name"])]
-        todo = [t for t in targets if not main.is_done_today(self.cache, t["name"])]
+        skipped, todo = [], []
+        for t in targets:
+            (skipped if main.is_done_today(self.cache, t["name"]) else todo).append(t)
         for t in skipped:
             self._append_log(self.t("log_skip", t["name"]))
         if not todo:
@@ -2654,8 +2763,8 @@ class MainWindow(QMainWindow):
             self._has_success = True
             self._apply_quit_style()
             if auto:
-                # 自动签到视为已完成: 弹 6 秒倒计时退出框, 不弹普通提示框
-                self._show_auto_exit_box()
+                # 自动签到视为已完成: 还有未签账户则切换续签, 否则弹 6 秒结束框
+                self._auto_route_after_sign(self.t("manual_all_done"))
             else:
                 self._show_message(self.t("tip"), self.t("manual_all_done"))
             return
@@ -2720,6 +2829,11 @@ class MainWindow(QMainWindow):
             self.btn_start.setText(self.t("start"))
             self.btn_start.setStyleSheet("")
 
+    @staticmethod
+    def _rich_num(n, color: str) -> str:
+        """汇总数字染色片段。"""
+        return '<span style="color:%s">%d</span>' % (color, n)
+
     def _on_sign_done(self, stats, failures, risk, results):
         self._set_busy(False)
         self._set_signing_ui(False)
@@ -2738,14 +2852,13 @@ class MainWindow(QMainWindow):
         self._append_log(SEP_LINE, "white")
         # 汇总数字: 成功白, 已签到绿, 失败红
         _s, _a, _f = stats["success"], stats["signed"], stats["failed"]
+        _ok, _done, _bad = (self._rich_num(_s, "#ffffff"),
+                            self._rich_num(_a, "#4caf50"),
+                            self._rich_num(_f, "#ff5252"))
         if self.lang == "zh":
-            _rich = ('签到完成：成功 <span style="color:#ffffff">%d</span>，'
-                     '已签到 <span style="color:#4caf50">%d</span>，'
-                     '失败 <span style="color:#ff5252">%d</span>。') % (_s, _a, _f)
+            _rich = ('签到完成：成功 %s，已签到 %s，失败 %s。' % (_ok, _done, _bad))
         else:
-            _rich = ('Done: <span style="color:#ffffff">%d</span> signed, '
-                     '<span style="color:#4caf50">%d</span> already, '
-                     '<span style="color:#ff5252">%d</span> failed.') % (_s, _a, _f)
+            _rich = ('Done: %s signed, %s already, %s failed.' % (_ok, _done, _bad))
         self._append_html('<span style="color:#ffffff">%s</span>' % _rich)
         if stopped:
             self._append_log(self.t("log_stopped"), "warn")
@@ -2760,10 +2873,10 @@ class MainWindow(QMainWindow):
         if risk:
             summary += "\n" + self.t("risk_summary")
 
-        # 自动签到: 弹 6 秒倒计时退出框, 不展示常规汇总按钮框
+        # 自动签到: 还有未签账户则 3 秒切换续签; 全部签完则 6 秒倒计时结束框
         if self._auto_run:
             self._auto_run = False
-            self._show_auto_exit_box()
+            self._auto_route_after_sign(summary)
             return
 
         box = QMessageBox(self)
