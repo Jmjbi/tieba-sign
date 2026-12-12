@@ -53,6 +53,9 @@ Thumbs.db
 desktop.ini
 
 # ===== 本地探针 / 临时日志 / 备份（不对外）=====
+probe_*.py
+*.bak
+build_*.html
 *.log
 verify_openlinks.py
 verify_startup.py

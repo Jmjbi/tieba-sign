@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-10 23:17:54",
+  "updated": "2026-12-12 23:53:11",
   "forums": {
     "2ch": {
       "desc": "贴吧的二频道，属于2吃货的萌翻译和有爱水",
@@ -461,8 +461,8 @@
     "福瑞研究所": {
       "desc": "兽面兽行，淆乱群心。目击其淫，除而制擒",
       "desc_en": "",
-      "category": "",
-      "category_en": "",
+      "category": "动漫/次元文化",
+      "category_en": "Anime / ACG",
       "fpic": "https://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=9ba7442b707adab43dd01f41bbefdb21/64380cd7912397ddc2fa6f071f82b2b7d0a28736.jpg?tbpicau=2026-12-12-05_9cf169dd930f7af42506b3fecfee3cbd",
       "avatar": "https://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=9ba7442b707adab43dd01f41bbefdb21/64380cd7912397ddc2fa6f071f82b2b7d0a28736.jpg?tbpicau=2026-12-12-05_9cf169dd930f7af42506b3fecfee3cbd",
       "members": "133",
@@ -3695,7 +3695,7 @@
       "avatar": "https://imgsa.baidu.com/forum/wh%3D35%2C35/sign=e63c9881c2cec3fd8b6baf76e3a4e70a/bd3eb13533fa828bf930f8aefc1f4134970a5a6f.jpg",
       "members": "8539",
       "threads": "1740",
-      "posts": "",
+      "posts": "47804",
       "forum_id": 24003
     },
     "pixiv交流": {
@@ -3707,7 +3707,7 @@
       "avatar": "https://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=d4777b9046da81cb4ee687cf625db82b/58ee3d6d55fbb2fb3a0fcb76584a20a44623dcaa.jpg?tbpicau=2026-12-16-05_294fa93f2726702c0031af5f17998bee",
       "members": "14206",
       "threads": "936",
-      "posts": "",
+      "posts": "25210",
       "forum_id": 22612429
     },
     "处qy": {
@@ -6709,6 +6709,42 @@
       "threads": "14607",
       "posts": "562501",
       "forum_id": 25417517
+    },
+    "dol": {
+      "desc": "",
+      "desc_en": "",
+      "category": "游戏/单机与主机游戏",
+      "category_en": "Games / Console & PC Games",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=1d993002d78fa0ec7fc7600f16ac31d3/e61190ef76c6a7efb1525a17bbfaaf51f3de668f.jpg?tbpicau=2026-12-23-05_6f7ee701e3322a13849b6829fdf169ce",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=1d993002d78fa0ec7fc7600f16ac31d3/e61190ef76c6a7efb1525a17bbfaaf51f3de668f.jpg?tbpicau=2026-12-23-05_6f7ee701e3322a13849b6829fdf169ce",
+      "members": "235125",
+      "threads": "64587",
+      "posts": "1398589",
+      "forum_id": 388671
+    },
+    "四散的尘埃": {
+      "desc": "",
+      "desc_en": "",
+      "category": "动漫/动漫同人",
+      "category_en": "Anime / Anime Doujin",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=dc86fa629cb44aed594ebae68327ef3c/0dd7912397dda144f7aa959af4b7d0a20cf48673.jpg?tbpicau=2026-12-23-05_29709ee275a6a9ed88512e0bb3cfafbe",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=dc86fa629cb44aed594ebae68327ef3c/0dd7912397dda144f7aa959af4b7d0a20cf48673.jpg?tbpicau=2026-12-23-05_29709ee275a6a9ed88512e0bb3cfafbe",
+      "members": "943983",
+      "threads": "41703",
+      "posts": "4568176",
+      "forum_id": 3270463
+    },
+    "未确认生物": {
+      "desc": "",
+      "desc_en": "",
+      "category": "科学/自然学科",
+      "category_en": "Science / Natural Sciences",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=560dcfaffb1ea8d38a227006a7315873/8718367adab44aed4b84c6f0ee1c8701a08bfbd8.jpg?tbpicau=2026-12-23-05_a5565aea776e5ed54907de3a9ddcae19",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=560dcfaffb1ea8d38a227006a7315873/8718367adab44aed4b84c6f0ee1c8701a08bfbd8.jpg?tbpicau=2026-12-23-05_a5565aea776e5ed54907de3a9ddcae19",
+      "members": "188186",
+      "threads": "11603",
+      "posts": "1064563",
+      "forum_id": 868581
     }
   }
 }

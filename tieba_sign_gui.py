@@ -73,7 +73,10 @@ TRANS = {
         "auto_on": "自动签到：开",
         "auto_off": "自动签到：关",
         "auto_tip": "开启后：程序启动或切换账户时，都会自动签到一次。",
-        "scheme_tip": "选择签到速度取向：前四档为并发提速，末档为串行稳妥后备。",
+        "cloud_tip": "从云端公开索引，补全当前列表里缺失的描述与头像；纯只读下载，不上报凭据和关注清单，已有本地内容不会被覆盖。",
+        "start_tip": "为当前已勾选的贴吧批量签到；移动接口优先，失败自动回退 PC 接口。签到中可点「停止签到」中止。",
+        "quit_tip": "关闭程序。尚未完成签到时需连续点击确认；已有成功签到后单击即可退出。",
+        "scheme_tip": "签到速度档位：极速 / 快速 / 均衡 / 稳健为并发同时签到（越快并发越高，依次 8 / 6 / 5 / 3 线程）；最末「稳妥串行」逐条签到，最不易触发风控，账号敏感时使用。",
         "scheme_lv1": "极速",
         "scheme_lv2": "快速",
         "scheme_lv3": "均衡",
@@ -306,6 +309,9 @@ TRANS = {
         "auto_on": "Auto sign: On",
         "auto_off": "Auto sign: Off",
         "auto_tip": "When enabled, signs in automatically on startup and after switching accounts.",
+        "cloud_tip": "Fill in missing descriptions and avatars for the current list from the public cloud index. Read-only; no credentials or followed list are uploaded, and existing local content is kept.",
+        "start_tip": "Batch-sign the checked forums. Mobile API first, falling back to PC API on failure. Stop mid-way with Stop signing.",
+        "quit_tip": "Quit the app. If signing has not finished, click again to confirm; once a forum signed successfully, a single click exits.",
         "group_a": "A · Followed forums",
         "group_b": "B · Event log",
         "refresh_btn": "Refresh info",
@@ -473,7 +479,7 @@ TRANS = {
         "log_fetch_failed": "Error: %s",
         "log_auto_on": "Auto sign on: will sign on next launch.",
         "log_auto_off": "Auto sign off.",
-        "scheme_tip": "Pick a signing speed: the first four are concurrent, the last is a safe serial fallback.",
+        "scheme_tip": "Signing speed: Ultra fast / Fast / Balanced / Steady sign in concurrently (faster = more threads: 8 / 6 / 5 / 3). Safe serial signs one by one and is least likely to trigger risk control, for sensitive accounts.",
         "scheme_lv1": "Ultra fast",
         "scheme_lv2": "Fast",
         "scheme_lv3": "Balanced",
@@ -1455,6 +1461,7 @@ class MainWindow(QMainWindow):
             "#btn_refresh:disabled { border: 2px solid #3b82f6; color: #9aa0ab; }"
         )
         self.btn_cloud = QPushButton(self.t("cloud_btn"))
+        self.btn_cloud.setToolTip(self.t("cloud_tip"))
         self.btn_clear = QPushButton(self.t("clear_btn"))
         self.btn_manage = QPushButton(self.t("manage"))
         self.btn_switch = QPushButton(self.t("switch"))
@@ -1481,6 +1488,7 @@ class MainWindow(QMainWindow):
         va.addWidget(self.lw, 1)
 
         self.btn_start = QPushButton(self.t("start"))
+        self.btn_start.setToolTip(self.t("start_tip"))
         self.btn_start.setMinimumHeight(36)
         va.addWidget(self.btn_start)
         body.addWidget(self.group_a)
@@ -1498,6 +1506,7 @@ class MainWindow(QMainWindow):
         self.log_view.customContextMenuRequested.connect(self._on_log_context_menu)
         vb.addWidget(self.log_view, 1)
         self.btn_quit = QPushButton(self.t("quit"))
+        self.btn_quit.setToolTip(self.t("quit_tip"))
         self.btn_quit.setMinimumHeight(36)
         self._apply_quit_style()
         vb.addWidget(self.btn_quit)
