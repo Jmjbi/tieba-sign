@@ -26,6 +26,7 @@ pack_upx.ps1
 # ===== 构建产物 =====
 build/
 dist/
+release/
 .pylibs/
 _internal/
 *.exe
@@ -35,6 +36,10 @@ _internal/
 回帖发帖功能可行性研究.md
 冗余审查台账.md
 probe_audit.py
+probe_concurrency.py
+probe_verify_sign.py
+probe_scheme.py
+probe_gui_scheme.py
 
 # ===== 虚拟环境 =====
 .venv/

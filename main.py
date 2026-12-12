@@ -49,7 +49,16 @@ MAX_ACCOUNTS = 6
 # 方案 B 激进串行: 吧间随机间隔档(秒), 近乎无间隔, 风控风险较高
 B_AGGRESSIVE_DELAY = (0.0, 0.5)
 # 方案 C 并发: 默认并行线程数(可在 config.concurrency 覆盖, 收敛在 1-8)
-C_CONCURRENCY = 3
+C_CONCURRENCY = 8
+
+# 方案/并发档位(界面下拉框切换): C 为并发档, B 为串行后备档
+SCHEME_LEVELS = [
+    {"scheme": "C", "concurrency": 8},
+    {"scheme": "C", "concurrency": 6},
+    {"scheme": "C", "concurrency": 5},
+    {"scheme": "C", "concurrency": 3},
+    {"scheme": "B", "concurrency": None},
+]
 
 
 def _norm_concurrency(v) -> int:
@@ -1184,7 +1193,7 @@ def _read_raw() -> dict:
         raw.setdefault("min_delay", B_AGGRESSIVE_DELAY[0])
         raw.setdefault("max_delay", B_AGGRESSIVE_DELAY[1])
         raw.setdefault("sign_api", "mobile")
-        raw.setdefault("scheme", "B")
+        raw.setdefault("scheme", "C")
         raw.setdefault("concurrency", C_CONCURRENCY)
         _write_raw(raw)
         return raw
@@ -1343,6 +1352,22 @@ def set_auto_sign(flag: bool) -> None:
     _write_raw(raw)
 
 
+def get_scheme_cfg() -> tuple:
+    """读取当前签到方案 (scheme, concurrency); scheme ∈ B/C, concurrency 1-8。"""
+    raw = _read_raw()
+    scheme = "C" if str(raw.get("scheme", "C")).upper() == "C" else "B"
+    return scheme, _norm_concurrency(raw.get("concurrency"))
+
+
+def set_scheme_cfg(scheme: str, concurrency) -> None:
+    """持久化签到方案; C 档记录并发数, B 串行后备档不写并发。"""
+    raw = _read_raw()
+    raw["scheme"] = "C" if str(scheme).upper() == "C" else "B"
+    if raw["scheme"] == "C":
+        raw["concurrency"] = _norm_concurrency(concurrency)
+    _write_raw(raw)
+
+
 def get_last_update_check() -> str:
     """上次启动自动检查更新的日期(YYYY-MM-DD), 未检查过返回空串。"""
     return str(_read_raw().get("last_update_check", "") or "")
@@ -1382,7 +1407,7 @@ def load_config() -> dict:
         "min_delay": raw.get("min_delay", B_AGGRESSIVE_DELAY[0]),
         "max_delay": raw.get("max_delay", B_AGGRESSIVE_DELAY[1]),
         "sign_api": raw.get("sign_api", "mobile"),
-        "scheme": "C" if str(raw.get("scheme", "B")).upper() == "C" else "B",
+        "scheme": "C" if str(raw.get("scheme", "C")).upper() == "C" else "B",
         "concurrency": _norm_concurrency(raw.get("concurrency")),
         "BDUSS": acc.get("BDUSS", "") if acc else "",
         "STOKEN": acc.get("STOKEN", "") if acc else "",

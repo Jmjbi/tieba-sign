@@ -49,7 +49,7 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角)
-APP_VERSION = "v1.1.4"
+APP_VERSION = "v1.5.0"
 # GitHub 仓库主页(最新版本提示框提供入口)
 REPO_URL = "https://github.com/Jmjbi/tieba-sign"
 
@@ -73,6 +73,13 @@ TRANS = {
         "auto_on": "自动签到：开",
         "auto_off": "自动签到：关",
         "auto_tip": "开启后：程序启动或切换账户时，都会自动签到一次。",
+        "scheme_tip": "选择签到速度取向：前四档为并发提速，末档为串行稳妥后备。",
+        "scheme_lv1": "极速",
+        "scheme_lv2": "快速",
+        "scheme_lv3": "均衡",
+        "scheme_lv4": "稳健",
+        "scheme_lv5": "稳妥串行",
+        "log_scheme": "签到方式已切换：%s",
         "group_a": "A · 关注的吧",
         "group_b": "B · 事件窗口",
         "refresh_btn": "获取贴吧信息",
@@ -466,6 +473,13 @@ TRANS = {
         "log_fetch_failed": "Error: %s",
         "log_auto_on": "Auto sign on: will sign on next launch.",
         "log_auto_off": "Auto sign off.",
+        "scheme_tip": "Pick a signing speed: the first four are concurrent, the last is a safe serial fallback.",
+        "scheme_lv1": "Ultra fast",
+        "scheme_lv2": "Fast",
+        "scheme_lv3": "Balanced",
+        "scheme_lv4": "Steady",
+        "scheme_lv5": "Safe serial",
+        "log_scheme": "Signing mode switched: %s",
         "log_exit_clicks": "Click Exit %d more time(s).",
         "status_click_exit": "Click %d more time(s) to exit.",
         "quit_confirm": "Exit (%d more)",
@@ -1408,6 +1422,12 @@ class MainWindow(QMainWindow):
         self.hint.setStyleSheet("color: #9aa0ab;")
         topbar.addWidget(self.hint)
         topbar.addStretch(1)
+        self.cb_scheme = QComboBox()
+        self.cb_scheme.setMinimumHeight(32)
+        self.cb_scheme.setToolTip(self.t("scheme_tip"))
+        for i in range(1, 6):
+            self.cb_scheme.addItem(self.t("scheme_lv%d" % i))
+        topbar.addWidget(self.cb_scheme)
         self.btn_auto = QPushButton(self.t("auto_off"))
         self.btn_auto.setCheckable(True)
         self.btn_auto.setMinimumHeight(32)
@@ -1504,6 +1524,7 @@ class MainWindow(QMainWindow):
         self.btn_clear.clicked.connect(self.on_clear_cache)
         self.btn_cloud.clicked.connect(self.on_cloud_fill)
         self.btn_auto.toggled.connect(self.on_toggle_auto_sign)
+        self.cb_scheme.currentIndexChanged.connect(self.on_scheme_changed)
         self.btn_help.clicked.connect(self.on_help_account)
         self.btn_manage.clicked.connect(self.on_manage_account)
         self.btn_switch.clicked.connect(self.on_switch_account)
@@ -1516,6 +1537,7 @@ class MainWindow(QMainWindow):
         self.btn_auto.setChecked(main.get_auto_sign())
         self.btn_auto.blockSignals(False)
         self._refresh_auto_btn_text()
+        self._select_scheme_level()
 
     # ---------- 列表填充与勾选 ----------
     @staticmethod
@@ -2580,6 +2602,25 @@ class MainWindow(QMainWindow):
     # ---------- 自动签到 ----------
     def _refresh_auto_btn_text(self):
         self.btn_auto.setText(self.t("auto_on" if self.btn_auto.isChecked() else "auto_off"))
+
+    def _scheme_level_index(self, scheme: str, n: int) -> int:
+        cur = "C" if str(scheme).upper() == "C" else "B"
+        for i, lv in enumerate(main.SCHEME_LEVELS):
+            if lv["scheme"] == cur and (lv["scheme"] == "B" or lv["concurrency"] == n):
+                return i
+        return 0
+
+    def _select_scheme_level(self):
+        scheme, n = main.get_scheme_cfg()
+        idx = self._scheme_level_index(scheme, n)
+        self.cb_scheme.blockSignals(True)
+        self.cb_scheme.setCurrentIndex(idx)
+        self.cb_scheme.blockSignals(False)
+
+    def on_scheme_changed(self, index: int):
+        lv = main.SCHEME_LEVELS[index]
+        main.set_scheme_cfg(lv["scheme"], lv["concurrency"])
+        self._append_log(self.t("log_scheme") % self.cb_scheme.currentText())
 
     def on_toggle_auto_sign(self, checked):
         main.set_auto_sign(checked)
