@@ -14,7 +14,7 @@ import random
 import json
 import ssl
 import threading
-from datetime import date
+from datetime import date, datetime
 import urllib.request
 import urllib.error
 import urllib.parse
@@ -100,6 +100,7 @@ TRANS = {
         "update_repo": "访问仓库",
         "update_error": "检查更新失败：%s",
         "update_network": "网络连接失败，请检查网络后重试。",
+        "update_no_tag": "未能解析到版本号。",
         "status_ready": "就绪",
         "menu_top": "移至最上方",
         "menu_up": "向上一行",
@@ -329,6 +330,7 @@ TRANS = {
         "update_repo": "Open repository",
         "update_error": "Failed to check for updates: %s",
         "update_network": "Network error; check your connection and try again.",
+        "update_no_tag": "Could not parse the release version.",
         "status_ready": "Ready",
         "menu_top": "Move to top",
         "menu_up": "Move up",
@@ -1296,42 +1298,89 @@ class UpdateWorker(_LangWorker):
 
     result = Signal(dict)
 
-    LATEST_URL = "https://api.github.com/repos/Jmjbi/tieba-sign/releases/latest"
     PAGE_URL = "https://github.com/Jmjbi/tieba-sign/releases/latest"
+    API_URL = "https://api.github.com/repos/Jmjbi/tieba-sign/releases/latest"
 
     @staticmethod
     def _parse_ver(tag):
         m = re.search(r"(\d+)\.(\d+)\.(\d+)", str(tag or ""))
         return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
 
+    @staticmethod
+    def _tag_from_url(u):
+        m = re.search(r"/releases/tag/([^/?#]+)", str(u or ""))
+        return m.group(1) if m else ""
+
+    @classmethod
+    def _error_detail(cls, e):
+        code = getattr(e, "code", None)
+        detail = f"HTTP {code}" if code is not None else type(e).__name__
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "ignore")
+        except Exception:
+            pass
+        if body:
+            try:
+                msg = json.loads(body).get("message", "")
+                if msg:
+                    detail = f"{detail}：{msg}"
+            except Exception:
+                pass
+        reset = None
+        try:
+            reset = e.headers.get("X-RateLimit-Reset")
+        except Exception:
+            pass
+        if reset:
+            try:
+                rtime = datetime.fromtimestamp(int(reset)).strftime("%H:%M")
+                detail += f"（约 {rtime} 后恢复）"
+            except Exception:
+                pass
+        return detail
+
+    def _fetch_html(self):
+        """走 releases/latest 页面: GitHub 302 跳到具体 tag 页, 不占用 API 限额。"""
+        req = urllib.request.Request(
+            self.PAGE_URL,
+            headers={"User-Agent": main.HEADERS["User-Agent"], "Accept": "text/html"},
+        )
+        with urllib.request.urlopen(req, timeout=10, context=_SSL_CONTEXT) as resp:
+            final = resp.url
+        return self._tag_from_url(final), final or self.PAGE_URL
+
+    def _fetch_api(self):
+        req = urllib.request.Request(
+            self.API_URL,
+            headers={
+                "User-Agent": main.HEADERS["User-Agent"],
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10, context=_SSL_CONTEXT) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        tag = str(data.get("tag_name", "")).strip()
+        return tag, data.get("html_url") or self.PAGE_URL
+
     def run(self):
         try:
-            req = urllib.request.Request(
-                self.LATEST_URL,
-                headers={
-                    "User-Agent": main.HEADERS["User-Agent"],
-                    "Accept": "application/vnd.github+json",
-                },
-            )
             try:
-                with urllib.request.urlopen(req, timeout=10, context=_SSL_CONTEXT) as resp:
-                    status = resp.status
-                    body = resp.read().decode("utf-8")
-            except urllib.error.HTTPError as e:
-                self.result.emit({"status": "error", "detail": str(e.code)})
+                tag, url = self._fetch_html()
+            except Exception:
+                # 页面通道被限时回退 API(可能仍受未认证限流, 错误详情会一并展示)
+                tag, url = self._fetch_api()
+            if not tag:
+                self.result.emit({"status": "error", "detail": _tr(self.lang, "update_no_tag")})
                 return
-            if status != 200:
-                self.result.emit({"status": "error", "detail": str(status)})
-                return
-            data = json.loads(body)
-            tag = str(data.get("tag_name", "")).strip()
-            url = data.get("html_url") or self.PAGE_URL
             remote = self._parse_ver(tag)
             local = self._parse_ver(APP_VERSION)
             if remote > local:
                 self.result.emit({"status": "new", "version": tag, "url": url})
             else:
                 self.result.emit({"status": "latest", "version": tag or APP_VERSION})
+        except urllib.error.HTTPError as e:
+            self.result.emit({"status": "error", "detail": self._error_detail(e)})
         except Exception as e:
             self.result.emit({"status": "error", "detail": str(e)})
 
