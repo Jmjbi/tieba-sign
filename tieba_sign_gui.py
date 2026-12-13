@@ -2636,6 +2636,8 @@ class MainWindow(QMainWindow):
         self._refresh_auto_btn_text()
         if checked:
             self._append_log(self.t("log_auto_on"))
+            # 重新打开开关: 待列表/会话就绪后补一次自动签到(内部会判断 worker 与列表状态)
+            QTimer.singleShot(1000, self._maybe_auto_sign)
         else:
             self._append_log(self.t("log_auto_off"))
 
@@ -2791,7 +2793,10 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("log_stopped"), "warn")
             return
 
-        auto = self._auto_run
+        # 自动流程判定: 本次由自动触发, 或当前自动签到开关开启, 都按自动轮签流程走,
+        # 使「手动点签到但开关开着」的情况结束后也能自动切换到下一未签账户。
+        auto = self._auto_run or main.get_auto_sign()
+        self._auto_run = auto
         targets = self._checked_targets()
         if not targets:
             self._auto_run = False
@@ -2923,8 +2928,8 @@ class MainWindow(QMainWindow):
         if risk:
             summary += "\n" + self.t("risk_summary")
 
-        # 自动签到: 还有未签账户则 3 秒切换续签; 全部签完则 6 秒倒计时结束框
-        if self._auto_run:
+        # 自动签到(本次自动触发, 或当前开关开启): 还有未签账户则 3 秒切换续签; 全部签完则 6 秒倒计时结束框
+        if self._auto_run or main.get_auto_sign():
             self._auto_run = False
             self._auto_route_after_sign(summary)
             return
