@@ -224,6 +224,7 @@ TRANS = {
         "verify_ok": "校验通过。",
         "verify_empty": "BDUSS 为空。",
         "verify_expired": "登录态失效：BDUSS/STOKEN 可能已过期，请重新提取。",
+        "verify_no_tbs": "登录态校验未返回有效令牌，请重新提取 Cookie。",
         "verify_err": "校验异常：%s",
         "msg_ok": "确定",
         "log_switched": "已切换到账户：%s",
@@ -250,6 +251,7 @@ TRANS = {
         "log_snapshot2": "已从本地缓存加载 %d 个贴吧，正在后台刷新…",
         "log_refreshing": "正在刷新列表，请稍候…",
         "refresh_busy": "正在刷新中，请稍候…",
+        "busy_sign_or_fetch": "签到或列表拉取进行中，请稍候…",
         "fetching_list": "正在拉取关注列表…",
         "join_sep": "、",
         "log_refresh_start": "开始刷新列表，正在联网获取…",
@@ -460,6 +462,7 @@ TRANS = {
         "verify_ok": "Verified.",
         "verify_empty": "BDUSS is empty.",
         "verify_expired": "Session expired: BDUSS/STOKEN may have expired; re-extract the Cookie.",
+        "verify_no_tbs": "No valid token returned by verification; re-extract the Cookie.",
         "verify_err": "Verification error: %s",
         "msg_ok": "OK",
         "log_switched": "Switched to account: %s",
@@ -486,6 +489,7 @@ TRANS = {
         "log_snapshot2": "Loaded %d forums from local cache; refreshing in background…",
         "log_refreshing": "Refreshing list, please wait…",
         "refresh_busy": "Refreshing, please wait…",
+        "busy_sign_or_fetch": "Busy: signing in or fetching the list, please wait…",
         "fetching_list": "Fetching followed list…",
         "join_sep": ", ",
         "log_refresh_start": "Refreshing list, fetching online…",
@@ -1059,13 +1063,15 @@ class FetchWorker(_LangWorker):
             meta_mp = main.load_meta_cache()
             # 头像映射同样一次性读入内存, 结束后统一回写
             avatar_mp = main.load_avatar_meta()
+            # 翻译缓存(en 界面)同样批量复用, 避免逐吧全量读写盘
+            tcache = main.load_translate_cache()
             missing_info = []
             done_cache = main.load_cache()
             for f in forums:
                 # 元信息/头像均为永久缓存: 命中本地缓存直接复用, 未命中才联网补取
                 meta = main.fetch_forum_meta(sess, f["name"], meta_mp=meta_mp)
                 meta["name"] = f["name"]
-                main.localize_meta(meta, self.lang)
+                main.localize_meta(meta, self.lang, tcache=tcache)
                 f["desc"] = meta.get("desc", "")
                 f["desc_en"] = meta.get("desc_en", "")
                 f["threads"] = meta.get("threads", "")
@@ -1111,6 +1117,7 @@ class FetchWorker(_LangWorker):
             main.save_list_snapshot(forums)
             main.save_meta_cache(meta_mp)
             main.save_avatar_meta(avatar_mp)
+            main.save_translate_cache(tcache)
             self.forums_ready.emit({"forums": forums,
                                     "missing_info": missing_info})
         except Exception as e:
@@ -1425,6 +1432,11 @@ class UpdateDownloadWorker(_LangWorker):
         name = main.CLOUD_REPO_NAME
         return f"https://github.com/{owner}/{name}/releases/download/{self.tag}/{self._asset_name()}"
 
+    @staticmethod
+    def _cleanup(workdir: str) -> None:
+        """下载失败/中断后清理临时解压目录; 成功目录保留给外部替换脚本消费。"""
+        shutil.rmtree(workdir, ignore_errors=True)
+
     def run(self):
         workdir = os.path.join(tempfile.gettempdir(), "TiebaSign-update", self.tag)
         try:
@@ -1454,18 +1466,25 @@ class UpdateDownloadWorker(_LangWorker):
                         downloaded += len(chunk)
                         self.progress.emit(downloaded / 1048576, total / 1048576)
             if self._stop:
+                self._cleanup(workdir)
                 self.failed.emit(_tr(self.lang, "update_fail", "stopped"))
                 return
+            if downloaded == 0:
+                raise ValueError("downloaded 0 bytes")
 
             extract_dir = os.path.join(workdir, "new")
             os.makedirs(extract_dir, exist_ok=True)
             with zipfile.ZipFile(zip_path) as z:
+                bad = z.testzip()
+                if bad:
+                    raise ValueError(f"zip corrupt: {bad}")
                 z.extractall(extract_dir)
             pkg_root = os.path.join(extract_dir, "TiebaSign")
             if not os.path.exists(os.path.join(pkg_root, "TiebaSign.exe")):
                 raise ValueError("package missing TiebaSign.exe")
             self.done.emit(pkg_root)
         except Exception as e:
+            self._cleanup(workdir)
             self.failed.emit(f"{type(e).__name__}: {str(e)[:160]}")
 
 
@@ -2246,6 +2265,8 @@ class MainWindow(QMainWindow):
             data = resp.json()
             if int(data.get("is_login", 0)) != 1:
                 return False, self.t("verify_expired")
+            if not str(data.get("tbs", "") or "").strip():
+                return False, self.t("verify_no_tbs")
             return True, self.t("verify_ok")
         except Exception as e:
             return False, self.t("verify_err", e)
@@ -2322,9 +2343,10 @@ class MainWindow(QMainWindow):
 
     def on_manage_account(self):
         """管理账户: 添加新账户、删除账户, 上限 MAX_ACCOUNTS。"""
-        if self.sign_worker and self.sign_worker.isRunning():
-            return
-        if self.fetch_worker and self.fetch_worker.isRunning():
+        if (self.sign_worker and self.sign_worker.isRunning()) or \
+                (self.fetch_worker and self.fetch_worker.isRunning()):
+            self.lbl_status.setText(self.t("busy_sign_or_fetch"))
+            self._append_log(self.t("busy_sign_or_fetch"), "warn")
             return
 
         dlg = QDialog(self)
@@ -2476,9 +2498,10 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def on_switch_account(self):
-        if self.sign_worker and self.sign_worker.isRunning():
-            return
-        if self.fetch_worker and self.fetch_worker.isRunning():
+        if (self.sign_worker and self.sign_worker.isRunning()) or \
+                (self.fetch_worker and self.fetch_worker.isRunning()):
+            self.lbl_status.setText(self.t("busy_sign_or_fetch"))
+            self._append_log(self.t("busy_sign_or_fetch"), "warn")
             return
 
         accounts, current, _ = main.load_accounts()
@@ -2705,8 +2728,15 @@ class MainWindow(QMainWindow):
             "  timeout /t 1 /nobreak >nul",
             "  goto wait",
             ")",
-            'robocopy "%NEWDIR%" "%APPDIR%" /E /NFL /NDL /NJH /NJS /NP >nul',
+            # 主程序顶层 exe 单独复制; _internal 用镜像清理旧版残留文件。
+            # /MIR 仅限 _internal 子目录, 账户/头像/日志/配置在 APPDIR 根, 不受影响。
+            'robocopy "%NEWDIR%" "%APPDIR%" TiebaSign.exe /NFL /NDL /NJH /NJS /NP >nul',
+            'if exist "%NEWDIR%\\_internal" (',
+            '  robocopy "%NEWDIR%\\_internal" "%APPDIR%\\_internal" /MIR /NFL /NDL /NJH /NJS /NP >nul',
+            ")",
             'start "" "%APPDIR%\\TiebaSign.exe"',
+            # 重启后清理本次更新的临时解压目录
+            'rd /s /q "%NEWDIR%"',
             "endlocal",
         ]
         with open(bat_path, "w", encoding="utf-8") as f:
@@ -2748,6 +2778,23 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("log_exit_clicks", left))
         else:
             QApplication.quit()
+
+    def _shutdown_workers(self):
+        """退出前等待仍在运行的后台 Worker 收尾, 避免线程未结束即析构报警告。
+
+        支持 stop() 的 Worker 先请求停止; 再以 3 秒超时 join, 超时不再阻塞退出。
+        """
+        workers = (self.sign_worker, self.fetch_worker, self.update_worker,
+                   self.update_dl_worker, self.cloud_worker)
+        for w in workers:
+            if w and w.isRunning():
+                stop = getattr(w, "stop", None)
+                if callable(stop):
+                    try:
+                        stop()
+                    except Exception:
+                        pass
+                w.wait(3000)
 
     def _show_message(self, title, text, icon=QMessageBox.Information):
         """单按钮提示框, 确认按钮水平居中。"""
@@ -3115,10 +3162,9 @@ class MainWindow(QMainWindow):
         if stats.get("success", 0) >= 1 or stats.get("signed", 0) >= 1:
             self._has_success = True
             self._apply_quit_style()
-        # 本次成功 / 已签到的吧写入当日缓存
-        for kw, status in results:
-            if status in ("success", "signed"):
-                main.mark_done(self.cache, kw)
+        # 本次成功 / 已签到的吧聚合写入当日缓存(有新增才一次性落盘)
+        done_names = [kw for kw, status in results if status in ("success", "signed")]
+        main.mark_done_batch(self.cache, done_names)
         self._refresh_done_hints()
         stopped = bool(stats.get("stopped", False))
         self.lbl_status.setText(self.t("status_sign_done"))
@@ -3168,9 +3214,10 @@ class MainWindow(QMainWindow):
 
 def run():
     app = QApplication(sys.argv)
-    # 退出时真正删盘: 无论点窗口关闭还是弹窗"退出", 都走此兜底清理
-    app.aboutToQuit.connect(main.purge_pending_cache)
     win = MainWindow()
+    # 退出前先等待后台 Worker 收尾, 再做退出删盘兜底
+    app.aboutToQuit.connect(win._shutdown_workers)
+    app.aboutToQuit.connect(main.purge_pending_cache)
     win.show()
     sys.exit(app.exec())
 

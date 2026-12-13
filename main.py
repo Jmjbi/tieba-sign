@@ -17,6 +17,7 @@ import html
 import logging
 import shutil
 import ssl
+import tempfile
 import codecs
 import base64
 import urllib.request
@@ -121,14 +122,27 @@ def _load_json(path: str, default):
 
 
 def _save_json(path: str, obj, guard: bool = False) -> None:
-    """写 JSON 缓存; guard=True 时在待清理状态下不落盘。"""
+    """写 JSON 缓存; guard=True 时在待清理状态下不落盘。
+
+    先写同目录临时文件并 fsync, 再 os.replace 原子替换; 中断/断电不会留下
+    指向半截 JSON 的目标文件, 写失败时清理临时文件并沿用旧缓存。
+    """
     if guard and _pending_clear:
         return
+    tmp = ""
     try:
-        with open(path, "w", encoding="utf-8") as f:
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
     except Exception:
-        pass
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 # 旧版本把这些缓存平铺在根目录; 首次按账户布局时复制进首个账户目录
 _LEGACY_CACHE_FILES = [
@@ -195,10 +209,13 @@ def save_cache(done: list) -> None:
 
 
 def account_cache_today(aid: str) -> bool:
-    """指定账户今日关注的吧是否都已有签到记录; 快照缺失/损坏时退回账户级 date 判断。
+    """指定账户今日关注的吧是否都已有签到记录。
 
-    缓存缺失、非今日, 或快照中存在未在 done 列表内的吧 -> False;
-    快照缺失/损坏时按账户级已处理看待(避免无快照时死循环卡在同一账户)。
+    判定口径:
+    - 缓存缺失/非今日/损坏, 或快照中存在未在 done 内的吧 -> False(未签);
+    - 快照文件缺失(无基准) -> True, 避免无快照时死循环卡在同一账户;
+    - 快照结构损坏或解析异常 -> False(基准不可信, 按未签交本轮签到判断),
+      避免把损坏账户误判已签而漏签。
     """
     if not aid or aid == "default":
         return False
@@ -220,24 +237,29 @@ def account_cache_today(aid: str) -> bool:
         with open(snap_path, "r", encoding="utf-8") as f:
             snap = json.load(f)
         if not isinstance(snap, list):
-            return True
+            return False
         for f in snap:
             name = f.get("name") if isinstance(f, dict) else None
             if name and name not in done:
                 return False
         return True
     except Exception:
-        return True
+        return False
 
 
 def is_done_today(cache: dict, name: str) -> bool:
     return name in cache.get("done", [])
 
 
-def mark_done(cache: dict, name: str) -> None:
-    if name not in cache["done"]:
-        cache["done"].append(name)
-    save_cache(cache["done"])
+def mark_done_batch(cache: dict, names: list) -> None:
+    """聚合写入多条已签记录: 判重后只在有新增时一次性落盘, 替代逐条全量写。"""
+    added = False
+    for name in names:
+        if name and name not in cache["done"]:
+            cache["done"].append(name)
+            added = True
+    if added:
+        save_cache(cache["done"])
 
 
 # ---------- 头像永久缓存(不按日期失效; 落盘后跨天/重启复用) ----------
@@ -416,13 +438,17 @@ def translate_text(text: str, target: str = "en") -> str:
         return text
 
 
-def localize_meta(meta: dict, lang: str) -> dict:
+def localize_meta(meta: dict, lang: str, tcache: dict = None) -> dict:
     """按界面语言回填显示用 desc/category。
 
     - zh: 直接使用原始中文;
     - en: 分类先查词典再在线翻译, 描述在线翻译; 结果写入 meta["desc_en"]/
       meta["category_en"] 并持久化到翻译缓存; 翻译失败回退中文原文。
     原始中文保留在 meta["desc"]/meta["category"] 不变。
+
+    tcache: 批量场景由调用方一次性读入的翻译缓存 dict; 传入后查/改走内存对象,
+            不再逐吧全量读盘/回写, 由调用方结束时统一 save_translate_cache;
+            不传则保持独立逐条读写。
     """
     if not isinstance(meta, dict):
         return meta
@@ -431,8 +457,10 @@ def localize_meta(meta: dict, lang: str) -> dict:
         meta["category_en"] = meta.get("category_en", "")
         return meta
 
+    own_tcache = tcache is None
+    if own_tcache:
+        tcache = load_translate_cache()
     name = meta.get("name", "")
-    tcache = load_translate_cache()
     entry = tcache.get(name) if name else None
     if not isinstance(entry, dict):
         entry = {}
@@ -455,7 +483,8 @@ def localize_meta(meta: dict, lang: str) -> dict:
         entry["desc_en"] = meta["desc_en"]
         entry["category_en"] = meta["category_en"]
         tcache[name] = entry
-        save_translate_cache(tcache)
+        if own_tcache:
+            save_translate_cache(tcache)
     return meta
 
 
@@ -788,6 +817,7 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
             logger.info("[%s] 未获取到头像。", name)
         return None
 
+    old_file = info.get("file", "") if isinstance(info, dict) else ""
     try:
         resp = sess.get(url, timeout=10)
         body = resp.content
@@ -800,6 +830,14 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
         path = _avatar_file(name, ext)
         with open(path, "wb") as f:
             f.write(body)
+        # 图片格式变化时清理旧扩展名残留的头像文件(同名不同扩展名)
+        if old_file and old_file != os.path.basename(path):
+            old_path = os.path.join(AVATAR_DIR, old_file)
+            try:
+                if os.path.exists(old_path):
+                    os.remove(old_path)
+            except OSError:
+                pass
         meta_entry = {
             "file": os.path.basename(path),
             "url": url,
@@ -1374,6 +1412,12 @@ def reimport_account(old_aid: str, bduss: str, stoken: str,
         if os.path.isdir(old_dir) and not os.path.isdir(new_dir):
             try:
                 shutil.move(old_dir, new_dir)
+            except Exception:
+                pass
+        elif os.path.isdir(old_dir) and os.path.isdir(new_dir):
+            # 新目录已存在(重复账户已在上一步拦截, 此处为孤儿残留): 旧目录无归属, 清理
+            try:
+                shutil.rmtree(old_dir, ignore_errors=True)
             except Exception:
                 pass
 
