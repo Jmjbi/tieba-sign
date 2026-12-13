@@ -17,6 +17,7 @@ import html
 import logging
 import shutil
 import ssl
+import codecs
 import base64
 import urllib.request
 import urllib.parse
@@ -619,6 +620,53 @@ def _suggest_rows(sess: requests.Session, name: str) -> list:
         return []
 
 
+def _js_unescape(s: str) -> str:
+    """反转义 JS 字符串内的 \\/ 与转义序列; 解码失败时保守兜底。"""
+    if s is None:
+        return ""
+    try:
+        return codecs.decode(s, "unicode_escape").replace("\\/", "/")
+    except Exception:
+        return s.replace("\\/", "/")
+
+
+def _fetch_mobile_forum(sess: requests.Session, name: str) -> dict:
+    """解析移动主页 forum 内联对象, 取主题帖数/回复数/会员数/分类/头像。
+
+    建议接口已降级为固定推荐列表、多数吧不命中, 移动主页作为主取数渠道;
+    解析失败或字段缺失返回空 dict, 由调用方回退建议接口。
+    """
+    out: dict = {}
+    try:
+        resp = sess.get(MOBILE_FORUM_URL, params={"kw": name}, timeout=10)
+        resp.encoding = resp.apparent_encoding or "utf-8"
+        page = resp.text
+        anchor = page.find('forum: {"id":')
+        if anchor < 0:
+            return out
+        seg = page[anchor:anchor + 1500]
+
+        def _g(key: str) -> str:
+            m = re.search(r'"%s":("(?:[^"\\]|\\.)*"|\d+)' % key, seg)
+            if not m:
+                return ""
+            v = m.group(1)
+            return _js_unescape(v[1:-1]) if v.startswith('"') else v
+
+        out["forum_id"] = _g("id")
+        out["name"] = _g("name")
+        out["category"] = "/".join(
+            x for x in (_g("first_class"), _g("second_class")) if x)
+        out["threads"] = _g("thread_num")
+        out["posts"] = _g("post_num")
+        out["members"] = _g("member_num")
+        ma = re.search(r'"avatar":"(http(?:[^"\\]|\\.)*)"', page)
+        out["avatar"] = _js_unescape(ma.group(1)) if ma else ""
+    except Exception:
+        return {}
+    return out
+
+
 # 帖数短 TTL 内存缓存: 进程内复用上次取到的帖数, 避免短时重复刷新都打建议接口;
 # 不写盘, 重启后重新联网一次。结构 name -> (时间戳, 帖数字符串)
 _thread_num_cache = {}
@@ -639,7 +687,10 @@ def _thread_num_with_cache(sess: requests.Session, name: str, fallback: str):
 
 
 def _fetch_thread_num(sess: requests.Session, name: str):
-    """联网取最新总帖数字符串; 未取到或请求失败返回 None, 由调用方保留旧值。"""
+    """联网取最新主题帖总数; 移动主页优先, 建议接口兜底; 失败返回 None 由调用方保留旧值。"""
+    mobile = _fetch_mobile_forum(sess, name)
+    if mobile.get("threads"):
+        return mobile["threads"]
     for item in _suggest_rows(sess, name):
         if item.get("fname") == name:
             v = str(item.get("thread_num") or "")
@@ -667,17 +718,30 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) ->
 
     meta = {"fpic": "", "desc": "", "desc_en": "",
             "threads": "", "category": "", "category_en": ""}
-    hit = False
-    for item in _suggest_rows(sess, name):
-        if item.get("fname") == name:
-            meta["fpic"] = str(item.get("fpic") or "")
-            meta["desc"] = str(item.get("forum_desc") or "")
-            meta["threads"] = str(item.get("thread_num") or "")
-            c1 = str(item.get("fclass1") or "")
-            c2 = str(item.get("fclass2") or "")
-            meta["category"] = "/".join(x for x in (c1, c2) if x)
-            hit = True
-            break
+    # 移动主页为主渠道(主题帖数/分类/头像), 建议接口兜底并提供吧简介(移动主页无简介字段)
+    mobile = _fetch_mobile_forum(sess, name)
+    sug = next((x for x in _suggest_rows(sess, name)
+                if x.get("fname") == name), None) or {}
+    if mobile.get("avatar"):
+        meta["fpic"] = mobile["avatar"]
+    if mobile.get("threads"):
+        meta["threads"] = mobile["threads"]
+    if mobile.get("category"):
+        meta["category"] = mobile["category"]
+    if not meta["fpic"]:
+        meta["fpic"] = str(sug.get("fpic") or "")
+    if not meta["threads"]:
+        meta["threads"] = str(sug.get("thread_num") or "")
+    if not meta["category"]:
+        c1 = str(sug.get("fclass1") or "")
+        c2 = str(sug.get("fclass2") or "")
+        meta["category"] = "/".join(x for x in (c1, c2) if x)
+    meta["desc"] = str(sug.get("forum_desc") or "")
+    hit = bool(mobile or sug)
+
+    # 已从移动主页取到主题帖数, 预填 TTL 内存缓存, 避免短时间内重复请求
+    if meta["threads"]:
+        _thread_num_cache[name] = (time.time(), meta["threads"])
 
     # 仅在确实取到有效信息时回写缓存, 避免把失败空结果固化
     if hit:
@@ -1084,6 +1148,7 @@ LIKE_LIST_URL = "https://tieba.baidu.com/f/like/mylike"
 SIGN_PC_URL = "https://tieba.baidu.com/sign/add"
 SIGN_MOBILE_URL = "https://c.tieba.baidu.com/c/c/forum/sign"
 SUGGESTION_URL = "https://tieba.baidu.com/suggestion"
+MOBILE_FORUM_URL = "https://tieba.baidu.com/mo/q/forum"
 
 HEADERS = {
     "User-Agent": (
