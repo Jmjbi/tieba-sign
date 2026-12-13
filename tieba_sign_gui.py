@@ -13,6 +13,10 @@ import time
 import random
 import json
 import ssl
+import shutil
+import zipfile
+import tempfile
+import subprocess
 import threading
 from datetime import date, datetime
 import urllib.request
@@ -96,11 +100,17 @@ TRANS = {
         "update_checking": "正在检查更新…",
         "update_latest": "当前已是最新版本（%s）。",
         "update_new": "发现新版本 %s（当前 %s）。\n前往 Release 页面下载更新。",
-        "update_open": "打开下载页",
         "update_repo": "访问仓库",
         "update_error": "检查更新失败：%s",
         "update_network": "网络连接失败，请检查网络后重试。",
         "update_no_tag": "未能解析到版本号。",
+        "update_download": "下载并更新",
+        "update_later": "暂不",
+        "update_downloading": "正在下载更新：%s / %s MB",
+        "update_extracting": "正在解压更新包…",
+        "update_ready": "更新包已就绪，即将重启并完成更新。",
+        "update_fail": "更新下载失败：%s",
+        "update_open_page": "前往 Release 页",
         "status_ready": "就绪",
         "menu_top": "移至最上方",
         "menu_up": "向上一行",
@@ -326,11 +336,17 @@ TRANS = {
         "update_checking": "Checking for updates…",
         "update_latest": "You're on the latest version (%s).",
         "update_new": "A new version %s is available (current %s).\nOpen the release page to download.",
-        "update_open": "Open page",
         "update_repo": "Open repository",
         "update_error": "Failed to check for updates: %s",
         "update_network": "Network error; check your connection and try again.",
         "update_no_tag": "Could not parse the release version.",
+        "update_download": "Download & Update",
+        "update_later": "Later",
+        "update_downloading": "Downloading update: %s / %s MB",
+        "update_extracting": "Extracting update package…",
+        "update_ready": "Update package ready. Restarting to finish the update.",
+        "update_fail": "Update download failed: %s",
+        "update_open_page": "Open release page",
         "status_ready": "Ready",
         "menu_top": "Move to top",
         "menu_up": "Move up",
@@ -1385,6 +1401,74 @@ class UpdateWorker(_LangWorker):
             self.result.emit({"status": "error", "detail": str(e)})
 
 
+class UpdateDownloadWorker(_LangWorker):
+    """下载对应语言的 Release 完整包并解压校验, 供本地静默替换。"""
+
+    progress = Signal(float, float)  # 已下载 MB, 总 MB(未知为 0)
+    done = Signal(str)             # 解压后的新包根目录(含 TiebaSign.exe)
+    failed = Signal(str)
+
+    def __init__(self, tag, lang="zh", parent=None):
+        super().__init__(lang, parent)
+        self.tag = tag
+        self._stop = False
+
+    def stop(self):
+        self._stop = True
+
+    def _asset_name(self):
+        suffix = "en" if self.lang == "en" else "zh"
+        return f"TiebaSign-{self.tag}-windows-x64-{suffix}.zip"
+
+    def _download_url(self):
+        owner = main.CLOUD_REPO_OWNER
+        name = main.CLOUD_REPO_NAME
+        return f"https://github.com/{owner}/{name}/releases/download/{self.tag}/{self._asset_name()}"
+
+    def run(self):
+        workdir = os.path.join(tempfile.gettempdir(), "TiebaSign-update", self.tag)
+        try:
+            if os.path.exists(workdir):
+                shutil.rmtree(workdir, ignore_errors=True)
+            os.makedirs(workdir, exist_ok=True)
+            zip_path = os.path.join(workdir, self._asset_name())
+
+            req = urllib.request.Request(
+                self._download_url(),
+                headers={
+                    "User-Agent": main.HEADERS["User-Agent"],
+                    "Accept": "application/zip",
+                },
+            )
+            downloaded = 0
+            total = 0
+            with urllib.request.urlopen(req, timeout=30, context=_SSL_CONTEXT) as resp:
+                cl = resp.headers.get("Content-Length")
+                total = int(cl) if cl and cl.isdigit() else 0
+                with open(zip_path, "wb") as f:
+                    while not self._stop:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        self.progress.emit(downloaded / 1048576, total / 1048576)
+            if self._stop:
+                self.failed.emit(_tr(self.lang, "update_fail", "stopped"))
+                return
+
+            extract_dir = os.path.join(workdir, "new")
+            os.makedirs(extract_dir, exist_ok=True)
+            with zipfile.ZipFile(zip_path) as z:
+                z.extractall(extract_dir)
+            pkg_root = os.path.join(extract_dir, "TiebaSign")
+            if not os.path.exists(os.path.join(pkg_root, "TiebaSign.exe")):
+                raise ValueError("package missing TiebaSign.exe")
+            self.done.emit(pkg_root)
+        except Exception as e:
+            self.failed.emit(f"{type(e).__name__}: {str(e)[:160]}")
+
+
 class CloudMetaWorker(QThread):
     """后台拉取云端公开索引, 为本地缺失的描述/头像补缺; 纯只读下载, 不上报本机信息。"""
 
@@ -1429,6 +1513,7 @@ class MainWindow(QMainWindow):
         self.fetch_worker = None
         self.sign_worker = None
         self.update_worker = None
+        self.update_dl_worker = None
         self.cloud_worker = None
         self._forums = []
         self._has_success = False   # 本次会话是否有成功签到
@@ -2548,11 +2633,96 @@ class MainWindow(QMainWindow):
         box.setWindowTitle(self.t("tip"))
         box.setText(self.t("update_new", version, APP_VERSION))
         box.setIcon(QMessageBox.Information)
-        btn_open = box.addButton(self.t("update_open"), QMessageBox.AcceptRole)
-        box.addButton(self.t("cancel"), QMessageBox.RejectRole)
+        btn_dl = box.addButton(self.t("update_download"), QMessageBox.AcceptRole)
+        btn_page = box.addButton(self.t("update_open_page"), QMessageBox.ActionRole)
+        box.addButton(self.t("update_later"), QMessageBox.RejectRole)
         box.exec()
-        if box.clickedButton() is btn_open and url:
+        if box.clickedButton() is btn_dl:
+            self._start_update_download(version)
+        elif box.clickedButton() is btn_page and url:
             QDesktopServices.openUrl(QUrl(url))
+
+    def _start_update_download(self, version):
+        if self.update_dl_worker and self.update_dl_worker.isRunning():
+            return
+        self.btn_update.setEnabled(False)
+        self.lbl_status.setText(self.t("update_extracting"))
+        self.update_dl_worker = UpdateDownloadWorker(version, lang=self.lang)
+        self.update_dl_worker.progress.connect(self._on_update_dl_progress)
+        self.update_dl_worker.done.connect(self._on_update_dl_done)
+        self.update_dl_worker.failed.connect(self._on_update_dl_failed)
+        self.update_dl_worker.start()
+
+    def _on_update_dl_progress(self, down, total):
+        if total > 0:
+            self.lbl_status.setText(self.t("update_downloading", f"{down:.1f}", f"{total:.1f}"))
+        else:
+            self.lbl_status.setText(self.t("update_downloading", f"{down:.1f}", "?"))
+
+    def _on_update_dl_done(self, pkg_root):
+        try:
+            bat_path = self._stage_update_bat(pkg_root)
+        except Exception as e:
+            self._on_update_dl_failed(str(e))
+            return
+        self.btn_update.setEnabled(True)
+        box = QMessageBox(self)
+        box.setWindowTitle(self.t("tip"))
+        box.setText(self.t("update_ready"))
+        box.setIcon(QMessageBox.Information)
+        box.addButton(self.t("msg_ok"), QMessageBox.AcceptRole)
+        box.exec()
+        self._launch_updater(bat_path)
+        QApplication.quit()
+
+    def _on_update_dl_failed(self, detail):
+        self.btn_update.setEnabled(True)
+        self.lbl_status.setText(self.t("status_ready"))
+        box = QMessageBox(self)
+        box.setWindowTitle(self.t("tip"))
+        box.setText(self.t("update_fail", detail))
+        box.setIcon(QMessageBox.Warning)
+        btn_page = box.addButton(self.t("update_open_page"), QMessageBox.AcceptRole)
+        box.addButton(self.t("msg_ok"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is btn_page:
+            QDesktopServices.openUrl(QUrl(REPO_URL + "/releases/latest"))
+
+    def _stage_update_bat(self, pkg_root):
+        appdir = os.path.dirname(sys.executable)
+        bat_dir = os.path.join(tempfile.gettempdir(), "TiebaSign-update", "bat")
+        os.makedirs(bat_dir, exist_ok=True)
+        bat_path = os.path.join(bat_dir, "update.bat")
+        lines = [
+            "@echo off",
+            "chcp 65001 >nul",
+            "setlocal",
+            f'set "APPDIR={appdir}"',
+            f'set "NEWDIR={pkg_root}"',
+            ":wait",
+            'tasklist /FI "IMAGENAME eq TiebaSign.exe" | find /I "TiebaSign.exe" >nul',
+            "if not errorlevel 1 (",
+            "  timeout /t 1 /nobreak >nul",
+            "  goto wait",
+            ")",
+            'robocopy "%NEWDIR%" "%APPDIR%" /E /NFL /NDL /NJH /NJS /NP >nul',
+            'start "" "%APPDIR%\\TiebaSign.exe"',
+            "endlocal",
+        ]
+        with open(bat_path, "w", encoding="utf-8") as f:
+            f.write("\r\n".join(lines))
+        return bat_path
+
+    def _launch_updater(self, bat_path):
+        try:
+            subprocess.Popen(
+                ["cmd", "/c", bat_path],
+                cwd=os.path.dirname(sys.executable),
+                close_fds=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception:
+            os.startfile(bat_path)
 
     def _show_update_latest(self, version):
         box = QMessageBox(self)
