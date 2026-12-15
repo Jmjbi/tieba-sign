@@ -22,6 +22,7 @@ import codecs
 import base64
 import urllib.request
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import requests
@@ -270,6 +271,44 @@ def load_avatar_meta() -> dict:
 
 def save_avatar_meta(meta: dict) -> None:
     _save_json(AVATAR_CACHE_PATH, meta, guard=True)
+
+
+def purge_default_avatars() -> int:
+    """清理历史误存的默认占位图头像文件与映射记录; 返回清理条数。
+
+    旧版本未识别默认图, 曾把贴吧占位图当有效头像落盘; 这里按图片指纹清除
+    映射记录与目录内孤立文件, 让这些吧下次刷新重新取真实头像。
+    """
+    if not os.path.isdir(AVATAR_DIR):
+        return 0
+    meta = load_avatar_meta()
+    removed = 0
+    # 映射记录指向的默认图
+    for name in list(meta.keys()):
+        info = meta[name]
+        if not isinstance(info, dict):
+            continue
+        f = info.get("file", "")
+        p = os.path.join(AVATAR_DIR, f)
+        if f and _is_default_avatar_file(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+            del meta[name]
+            removed += 1
+    # 目录内孤立的默认图文件(映射未记录)
+    for fn in os.listdir(AVATAR_DIR):
+        p = os.path.join(AVATAR_DIR, fn)
+        if os.path.isfile(p) and _is_default_avatar_file(p):
+            try:
+                os.remove(p)
+                removed += 1
+            except OSError:
+                pass
+    if removed:
+        save_avatar_meta(meta)
+    return removed
 
 
 # ---------- 贴吧元信息永久缓存(描述/帖子数/分类/头像链接, 按吧名落盘) ----------
@@ -618,6 +657,29 @@ def save_list_snapshot(forums: list) -> None:
     _save_json(_snapshot_path(), slim)
 
 
+# 贴吧未设置头像/头像直链签名失效时回落的固定占位图 MD5(小写); 命中即视为无头像,
+# 不落盘、不写缓存, 避免把默认图当有效头像长期复用。后续发现新变体可追加到集合。
+_DEFAULT_AVATAR_MD5 = {"e9fa8e3af5271bbfa7bddbcad1e8be5b"}
+
+
+def _is_default_avatar_bytes(body: bytes) -> bool:
+    """判定下载到的图片是否为贴吧默认占位图。"""
+    if not body:
+        return False
+    return hashlib.md5(body).hexdigest() in _DEFAULT_AVATAR_MD5
+
+
+def _is_default_avatar_file(path: str) -> bool:
+    """判定本地缓存头像文件是否为默认占位图; 读取失败按非默认处理。"""
+    try:
+        if not os.path.exists(path):
+            return False
+        with open(path, "rb") as f:
+            return _is_default_avatar_bytes(f.read())
+    except OSError:
+        return False
+
+
 def _avatar_ext_from_bytes(b: bytes) -> str:
     """按图片魔数判定真实格式, 避免下载到错误页却缓存成图片。"""
     if len(b) < 4:
@@ -715,6 +777,27 @@ def _thread_num_with_cache(sess: requests.Session, name: str, fallback: str):
     return t
 
 
+_META_REFRESH_TTL = 1800  # 残缺静态信息重试间隔(秒, 30 分钟), 避免对永久空简介吧反复打接口
+
+
+def _meta_is_complete(meta: dict) -> bool:
+    """头像直链与简介均非空视为信息齐全; 帖数/分类可空, 不计入完整性判定。"""
+    return bool(str(meta.get("fpic") or "").strip()
+                and str(meta.get("desc") or "").strip())
+
+
+def _meta_stale(meta: dict) -> bool:
+    """条目距上次检索超过 TTL 视为陈旧; 缺时间戳或解析失败按陈旧处理(允许补取一次)。"""
+    raw = str(meta.get("updated") or "").strip()
+    if not raw:
+        return True
+    try:
+        ts = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
+        return (time.time() - ts.timestamp()) > _META_REFRESH_TTL
+    except Exception:
+        return True
+
+
 def _fetch_thread_num(sess: requests.Session, name: str):
     """联网取最新主题帖总数; 移动主页优先, 建议接口兜底; 失败返回 None 由调用方保留旧值。"""
     mobile = _fetch_mobile_forum(sess, name)
@@ -735,7 +818,7 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) ->
     """
     own_mp = meta_mp is None
     cached = (get_cached_meta(name) if own_mp else meta_mp.get(name))
-    if cached:
+    if isinstance(cached, dict):
         # 历史缓存条目可能缺部分字段, 补齐默认空值, 避免下游下标取值抛 KeyError
         for k in ("fpic", "desc", "desc_en", "threads",
                   "category", "category_en"):
@@ -743,7 +826,12 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) ->
         # 帖数易变, 短 TTL 内复用上次结果, 过期才联网; 失败则保留缓存旧值
         cached["threads"] = _thread_num_with_cache(
             sess, name, cached.get("threads", ""))
-        return cached
+        # 静态信息齐全才直接复用; 残缺条目超 TTL 后重新联网补缺, TTL 内先沿用旧值
+        # 避免对永久空简介/失效头像的吧在短时间内反复打接口
+        if _meta_is_complete(cached) or not _meta_stale(cached):
+            return cached
+    else:
+        cached = {}
 
     meta = {"fpic": "", "desc": "", "desc_en": "",
             "threads": "", "category": "", "category_en": ""}
@@ -774,14 +862,22 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) ->
 
     # 仅在确实取到有效信息时回写缓存, 避免把失败空结果固化
     if hit:
-        meta["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        # 合并补缺: 静态字段只补空、已有有效值保留不被覆盖; 帖数易变, 新值非空即刷新
+        merged = dict(cached)
+        for k in ("fpic", "desc", "desc_en", "category", "category_en"):
+            if not str(merged.get(k) or "").strip() and str(meta.get(k) or "").strip():
+                merged[k] = meta[k]
+        if str(meta.get("threads") or "").strip():
+            merged["threads"] = meta["threads"]
+        merged["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if own_mp:
             mp = load_meta_cache()
-            mp[name] = meta
+            mp[name] = merged
             save_meta_cache(mp)
         else:
-            meta_mp[name] = meta
-    return meta
+            meta_mp[name] = merged
+        return merged
+    return cached or meta
 
 
 def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None,
@@ -804,6 +900,8 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
         cached = path if os.path.exists(path) and os.path.getsize(path) > 0 else None
     else:
         info, cached = {}, None
+    if cached and not force and _is_default_avatar_file(cached):
+        cached = None  # 旧缓存是默认占位图, 视为无效, 继续联网重新取
     if cached and not force:
         cached_url = info.get("url", "")
         # local: 用户本地上传, 不被网络 fpic 覆盖; 无 fpic 或链接一致才复用,
@@ -825,6 +923,22 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
         if not ext:
             if logger:
                 logger.info("[%s] 头像响应非图片, 已跳过缓存。", name)
+            return None
+        if _is_default_avatar_bytes(body):
+            # 默认占位图: 不落盘不写缓存, 清理旧残留文件与映射记录, 视为无头像
+            if old_file:
+                old_path = os.path.join(AVATAR_DIR, old_file)
+                try:
+                    if os.path.exists(old_path):
+                        os.remove(old_path)
+                except OSError:
+                    pass
+            if name in mp:
+                del mp[name]
+                if own_mp:
+                    save_avatar_meta(mp)
+            if logger:
+                logger.info("[%s] 头像为默认占位图, 已跳过缓存。", name)
             return None
         os.makedirs(AVATAR_DIR, exist_ok=True)
         path = _avatar_file(name, ext)
@@ -916,6 +1030,10 @@ def _resolve_cloud_avatar_url(value: str) -> str:
 # 记录最近一次云端索引拉取失败的原因(供界面/日志回显), 成功后清空。
 _LAST_CLOUD_ERROR = ""
 
+# 进程内索引短期缓存: 同一会话内重复点击"云端补全"免整份重拉; 过期或失败回落重拉。
+_cloud_index_cache = {"ts": 0.0, "data": None}
+_CLOUD_INDEX_TTL = 1800  # 秒(30 分钟)
+
 
 def _cloud_http_get(url: str, timeout: int = 10) -> bytes:
     """urllib 拉取公开 URL 字节流, 限大小; 失败抛原始异常。不带任何凭据/Cookie。"""
@@ -952,18 +1070,24 @@ def _cloud_parse_index(body: bytes, kind: str):
     return data
 
 
-def fetch_cloud_index(logger=None) -> dict:
+def fetch_cloud_index(logger=None, force: bool = False) -> dict:
     """依次尝试多个公开通道拉取云端索引; 任一成功且结构合法即返回。
 
-    全部失败时把各通道原因记入 _LAST_CLOUD_ERROR 并返回 None。不带任何凭据/Cookie。
+    同一会话 TTL 内复用进程内缓存, force=True 强制重拉; 全部失败时把各通道原因
+    记入 _LAST_CLOUD_ERROR 并返回 None。不带任何凭据/Cookie。
     """
     global _LAST_CLOUD_ERROR
+    if not force and _cloud_index_cache["data"] is not None:
+        if time.time() - _cloud_index_cache["ts"] < _CLOUD_INDEX_TTL:
+            return _cloud_index_cache["data"]
     errors = []
     for name, url, kind in CLOUD_INDEX_SOURCES:
         try:
             body = _cloud_http_get(url)
             data = _cloud_parse_index(body, kind)
             _LAST_CLOUD_ERROR = ""
+            _cloud_index_cache["ts"] = time.time()
+            _cloud_index_cache["data"] = data
             if logger:
                 logger.info("云端索引已通过 %s 通道获取。", name)
             return data
@@ -976,8 +1100,9 @@ def fetch_cloud_index(logger=None) -> dict:
     return None
 
 
-def _download_cloud_avatar(name: str, url: str, logger=None):
-    """用独立无 Cookie 会话下载云端头像, 魔数校验后落盘; 成功返回本地路径, 否则 None。"""
+def _fetch_cloud_avatar_file(name: str, url: str, logger=None):
+    """下载云端头像并落盘, 返回 (本地路径, avatar meta 条目); 不读写 avatar meta 盘,
+    供批量并发累积后由调用方统一回写。失败返回 None。"""
     if not _valid_cloud_avatar_url(url):
         if logger:
             logger.info("[%s] 云端头像地址不在白名单, 已跳过。", name)
@@ -992,22 +1117,36 @@ def _download_cloud_avatar(name: str, url: str, logger=None):
             if logger:
                 logger.info("[%s] 云端头像响应非图片, 已跳过缓存。", name)
             return None
+        if _is_default_avatar_bytes(body):
+            if logger:
+                logger.info("[%s] 云端头像为默认占位图, 已跳过缓存。", name)
+            return None
         os.makedirs(AVATAR_DIR, exist_ok=True)
         path = _avatar_file(name, ext)
         with open(path, "wb") as f:
             f.write(body)
-        meta = load_avatar_meta()
-        meta[name] = {
+        entry = {
             "file": os.path.basename(path),
             "url": url,
             "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
-        save_avatar_meta(meta)
-        return path
+        return path, entry
     except Exception as e:
         if logger:
             logger.info("[%s] 云端头像下载失败: %s", name, e)
         return None
+
+
+def _download_cloud_avatar(name: str, url: str, logger=None):
+    """单头像下载落盘并全量回写 avatar meta(兼容旧调用); 成功返回本地路径。"""
+    res = _fetch_cloud_avatar_file(name, url, logger)
+    if not res:
+        return None
+    path, entry = res
+    mp = load_avatar_meta()
+    mp[name] = entry
+    save_avatar_meta(mp)
+    return path
 
 
 def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
@@ -1038,6 +1177,7 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
         path = os.path.join(AVATAR_DIR, info.get("file", ""))
         return os.path.exists(path) and os.path.getsize(path) > 0
 
+    avatar_tasks = []  # (吧名, 头像直链, 论坛 dict) 待并发下载清单
     for f in forums:
         if not isinstance(f, dict):
             continue
@@ -1078,17 +1218,32 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
             f["category_en"] = f.get("category_en") or category_en
             stats["desc"].append(name)
 
-        # 头像补缺: 本地无有效头像缓存才下载
+        # 头像补缺: 本地无有效头像缓存才排入下载清单(循环内不串行等待)
         if not _avatar_cached(name):
             avatar_url = _resolve_cloud_avatar_url(
                 str(entry.get("avatar") or entry.get("fpic") or ""))
             if avatar_url:
-                path = _download_cloud_avatar(name, avatar_url, logger)
-                if path:
-                    f["avatar"] = path
-                    stats["avatar"].append(name)
+                avatar_tasks.append((name, avatar_url, f))
+
+    # 头像限并发下载, 避免多头像逐个串行等待; avatar meta 累积到内存统一回写,
+    # 去掉逐头像全量读盘/写盘
+    if avatar_tasks:
+        workers = min(4, len(avatar_tasks))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = {ex.submit(_fetch_cloud_avatar_file, n, u, logger): (n, f)
+                       for n, u, f in avatar_tasks}
+            for fut in futures:
+                name, f = futures[fut]
+                res = fut.result()
+                if not res:
+                    continue
+                path, entry = res
+                avatar_mp[name] = entry
+                f["avatar"] = path
+                stats["avatar"].append(name)
 
     save_meta_cache(meta_mp)
+    save_avatar_meta(avatar_mp)
     return stats
 
 

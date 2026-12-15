@@ -1061,6 +1061,8 @@ class FetchWorker(_LangWorker):
             snap = {f["name"]: f for f in main.load_list_snapshot()}
             # 元信息缓存一次性读入内存, 逐吧查/改内存对象, 结束后统一回写, 避免逐吧全量读写盘
             meta_mp = main.load_meta_cache()
+            # 清理历史误存的默认占位图头像(旧版本未识别默认图, 曾把占位图落盘)
+            main.purge_default_avatars()
             # 头像映射同样一次性读入内存, 结束后统一回写
             avatar_mp = main.load_avatar_meta()
             # 翻译缓存(en 界面)同样批量复用, 避免逐吧全量读写盘
@@ -1101,17 +1103,17 @@ class FetchWorker(_LangWorker):
                 if not str(f.get("title", "")).strip() and old.get("title"):
                     f["title"] = old["title"]
 
-                # 签前经验/等级/称号基准: 仅首次收录落盘; 后续刷新(尤其今日已签、
-                # 页面已是签后值)不覆盖已有签前记录。今日已签的吧页面为签后值,
-                # 也不据此写入空基准, 留待未签状态下再收录, 避免签前基准被污染
+                # 签前经验/等级/称号基准: 今日未签时本次联网即为签前状态, 用有效
+                # 当前值刷新陈旧基准, 避免首次收录后等级上涨、基准被永久冻结;
+                # 今日已签的吧页面是签后值, 不据此覆盖签前基准, 防止污染对照
                 entry = meta_mp.setdefault(f["name"], {})
                 if not main.is_done_today(done_cache, f["name"]):
                     for _k in ("exp", "level", "title"):
-                        if not str(entry.get(_k, "")).strip():
+                        if str(f.get(_k, "")).strip():
                             entry[_k] = f.get(_k, "")
 
-                # 信息缺失以头像为准: 未取到头像(描述等其他字段缺失误并入)列入名单
-                if not f["avatar"]:
+                # 头像或简介任一缺失即列入待补名单(已先用旧快照兜底, 仍为空才计入)
+                if not f["avatar"] or not str(f.get("desc", "")).strip():
                     missing_info.append(f["name"])
 
             main.save_list_snapshot(forums)
@@ -1202,13 +1204,15 @@ class SignWorker(QThread):
         workers = max(1, int(self.cfg.get("concurrency", 3)))
 
         def _fallback(t):
-            # 永久缓存存的是签前基准快照: 有记录则以签前值为准回填日志基准,
-            # 缓存缺失再沿用本次联网取到的当前页面值
+            # 以本次联网取到的当前值为准; 当前字段缺失时, 才回退永久缓存里的
+            # 签前基准快照兜底, 避免陈旧基准覆盖已经取到的当前等级/经验
             cached = main.get_cached_exp(t["name"])
             for _k in ("exp", "level", "title"):
-                cv = str(cached.get(_k, "") or "").strip()
-                if cv:
-                    t[_k] = cv
+                cur = str(t.get(_k, "") or "").strip()
+                if not cur:
+                    cv = str(cached.get(_k, "") or "").strip()
+                    if cv:
+                        t[_k] = cv
 
         def _render(idx, t, status, msg, info):
             kw = t["name"]
