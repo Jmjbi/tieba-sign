@@ -80,12 +80,13 @@ TRANS = {
         "cloud_tip": "从云端公开索引，补全当前列表里缺失的描述与头像；纯只读下载，不上报凭据和关注清单，已有本地内容不会被覆盖。",
         "start_tip": "为当前已勾选的贴吧批量签到；移动接口优先，失败自动回退 PC 接口。签到中可点「停止签到」中止。",
         "quit_tip": "关闭程序。尚未完成签到时需连续点击确认；已有成功签到后单击即可退出。",
-        "scheme_tip": "签到速度档位：极速 / 快速 / 均衡 / 稳健为并发同时签到（越快并发越高，依次 8 / 6 / 5 / 3 线程）；最末「稳妥串行」逐条签到，最不易触发风控，账号敏感时使用。",
+        "scheme_tip": "签到速度档位：极速 / 快速 / 均衡 / 稳健为并发同时签到（越快并发越高，依次 8 / 6 / 5 / 3 线程）；最末「串行」逐条签到，最不易触发风控，账号敏感时使用。",
+        "scheme_label": "签到速度：",
         "scheme_lv1": "极速",
         "scheme_lv2": "快速",
         "scheme_lv3": "均衡",
         "scheme_lv4": "稳健",
-        "scheme_lv5": "稳妥串行",
+        "scheme_lv5": "串行",
         "log_scheme": "签到方式已切换：%s",
         "group_a": "A · 关注的吧",
         "group_b": "B · 事件窗口",
@@ -502,6 +503,7 @@ TRANS = {
         "log_auto_on": "Auto sign on: will sign on next launch.",
         "log_auto_off": "Auto sign off.",
         "scheme_tip": "Signing speed: Ultra fast / Fast / Balanced / Steady sign in concurrently (faster = more threads: 8 / 6 / 5 / 3). Safe serial signs one by one and is least likely to trigger risk control, for sensitive accounts.",
+        "scheme_label": "Speed:",
         "scheme_lv1": "Ultra fast",
         "scheme_lv2": "Fast",
         "scheme_lv3": "Balanced",
@@ -1585,6 +1587,9 @@ class MainWindow(QMainWindow):
         self.hint.setStyleSheet("color: #9aa0ab;")
         topbar.addWidget(self.hint)
         topbar.addStretch(1)
+        self.lbl_scheme = QLabel(self.t("scheme_label"))
+        self.lbl_scheme.setStyleSheet("color: #9aa0ab;")
+        topbar.addWidget(self.lbl_scheme)
         self.cb_scheme = QComboBox()
         self.cb_scheme.setMinimumHeight(32)
         self.cb_scheme.setToolTip(self.t("scheme_tip"))
