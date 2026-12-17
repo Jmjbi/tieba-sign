@@ -1712,6 +1712,30 @@ def delete_account(aid: str) -> str:
     return current
 
 
+def move_account(aid: str, mode: str) -> None:
+    """调整账户在列表中的排序: up/down/top/bottom; 顺序持久化到 accounts 数组。"""
+    accounts, current, _ = load_accounts()
+    idx = next((i for i, a in enumerate(accounts) if a.get("id") == aid), -1)
+    if idx < 0:
+        return
+    n = len(accounts)
+    if mode == "top":
+        new = 0
+    elif mode == "bottom":
+        new = n - 1
+    elif mode == "up":
+        new = max(0, idx - 1)
+    elif mode == "down":
+        new = min(n - 1, idx + 1)
+    else:
+        return
+    if new == idx:
+        return
+    item = accounts.pop(idx)
+    accounts.insert(new, item)
+    save_accounts(accounts, current)
+
+
 def get_auto_sign() -> bool:
     """是否开启启动后自动签到(持久化于 config.json 的 auto_sign 字段)。"""
     return bool(_read_raw().get("auto_sign", False))
