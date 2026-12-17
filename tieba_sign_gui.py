@@ -123,7 +123,7 @@ TRANS = {
         "acc_up_tip": "切换至上一账户",
         "acc_down_tip": "切换至下一账户",
         "menu_browse": "去吧里逛逛",
-        "menu_new_top": "新帖置顶",
+        "menu_new_top": "看新帖子",
         "menu_new_reset": "恢复顺序",
         "menu_new_threads": "查看新帖子",
         "menu_new_threads_one": "查看当前吧新帖子",
@@ -375,7 +375,7 @@ TRANS = {
         "acc_up_tip": "Switch to previous account",
         "acc_down_tip": "Switch to next account",
         "menu_browse": "Open forum in browser",
-        "menu_new_top": "Top new-post forums",
+        "menu_new_top": "View new posts",
         "menu_new_reset": "Restore order",
         "menu_new_threads": "View new posts",
         "menu_new_threads_one": "New posts in this forum",
@@ -1892,7 +1892,9 @@ class MainWindow(QMainWindow):
             score += 1
         return score
 
-    def _populate(self, forums):
+    def _populate(self, forums, keep_scroll=False):
+        sb = self.lw.verticalScrollBar()
+        _sv = sb.value() if keep_scroll else 0
         self.lw.clear()
         self._select_all_override = None
         self._forum_names = set()
@@ -1944,6 +1946,8 @@ class MainWindow(QMainWindow):
             row.check.clicked.connect(self._on_manual_toggle)
         self._preserved_order = None
         self._refresh_done_hints()
+        if keep_scroll:
+            sb.setValue(_sv)
 
     def _on_alt_select(self, row):
         """Alt+点击复选框: 勾选数不超过总数一半则全选所有; 超过一半则仅选定当前吧。"""
@@ -2086,7 +2090,7 @@ class MainWindow(QMainWindow):
             self._hidden.add(name)
         else:
             self._hidden.discard(name)
-        self._populate(self._forums)
+        self._populate(self._forums, keep_scroll=True)
 
     def _toggle_show_hidden(self):
         """Alt+Q: 临时在主列表显示/收起已隐藏吧(仅内存开关, 不改变隐藏态本身)。"""
