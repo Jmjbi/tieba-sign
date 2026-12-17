@@ -94,6 +94,7 @@ TRANS = {
         "cancel_btn": "取消",
         "cancelling": "取消中…",
         "fetch_cancelled": "已取消列表获取。",
+        "threads_cancelled": "已取消新帖子获取。",
         "manage": "管理账户",
         "switch": "切换账户",
         "start": "开始签到",
@@ -333,6 +334,7 @@ TRANS = {
         "cancel_btn": "Cancel",
         "cancelling": "Cancelling…",
         "fetch_cancelled": "List fetch cancelled.",
+        "threads_cancelled": "New post fetch cancelled.",
         "manage": "Manage accounts",
         "switch": "Switch account",
         "start": "Start signing",
@@ -1572,19 +1574,27 @@ class CloudMetaWorker(QThread):
 
 
 class ThreadCountWorker(_LangWorker):
-    """后台逐吧联网取帖子总数并回填 threads; 不补头像/描述/分类。"""
+    """后台逐吧联网取帖子总数并回填 threads; 不补头像/描述/分类; 支持中途取消。"""
 
     done = Signal(list)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, forums, sess, lang="zh", parent=None):
         super().__init__(lang, parent)
         self.forums = forums
         self.sess = sess
+        self._stop = False
+
+    def request_stop(self):
+        """请求停止: 循环在下一个吧之前退出, 不回填/不刷新列表。"""
+        self._stop = True
 
     def run(self):
         try:
             for f in self.forums:
+                if self._stop:
+                    break
                 if not isinstance(f, dict):
                     continue
                 name = f.get("name")
@@ -1592,6 +1602,9 @@ class ThreadCountWorker(_LangWorker):
                     continue
                 old = str(f.get("threads") or "")
                 f["threads"] = main.fetch_thread_num(self.sess, name, old)
+            if self._stop:
+                self.cancelled.emit()
+                return
             self.done.emit(self.forums)
         except Exception as e:
             self.failed.emit(_tr(self.lang, "cloud_error", str(e)))
@@ -2980,8 +2993,9 @@ class MainWindow(QMainWindow):
                              count_color="#ffb74d", link_names=link_names)
 
     def _refresh_thread_counts(self):
-        """后台拉取全量帖数并刷新新帖差额; 已有在跑或列表正在刷新则不重复派发。"""
+        """后台拉取全量帖数并刷新新帖差额; 运行中再点则请求取消; 列表正在刷新则不重复派发。"""
         if self.thread_worker and self.thread_worker.isRunning():
+            self.thread_worker.request_stop()
             return
         if self.fetch_worker and self.fetch_worker.isRunning():
             return
@@ -2998,9 +3012,15 @@ class MainWindow(QMainWindow):
         self.thread_worker = ThreadCountWorker(self._forums, sess, lang=self.lang)
         self.thread_worker.done.connect(self._on_thread_counts_done)
         self.thread_worker.failed.connect(lambda m: self._append_log(m, "error"))
+        self.thread_worker.cancelled.connect(self._on_thread_counts_cancelled)
         self._append_log(SEP_LINE, "white")
         self._append_log(self.t("thread_fetching"), "white")
         self.thread_worker.start()
+
+    def _on_thread_counts_cancelled(self):
+        """新帖获取已取消: 提示并放弃本次差额刷新; 按钮文案/样式保持不变。"""
+        self.lbl_status.setText(self.t("threads_cancelled"))
+        self._append_log(self.t("threads_cancelled"), "warn")
 
     def _on_thread_counts_done(self, forums):
         deltas = main.update_thread_counts(forums)
