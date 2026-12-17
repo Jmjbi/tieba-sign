@@ -39,13 +39,13 @@ sys.path.insert(0, BASE_DIR)
 import main  # 复用底层签到逻辑
 
 from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QModelIndex, QUrl
-from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices, QMovie
+from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices, QMovie, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QListWidget, QListWidgetItem, QTextBrowser,
     QMessageBox, QGroupBox, QCheckBox, QFrame, QLineEdit,
     QDialogButtonBox, QComboBox, QDialog, QFormLayout, QSplitter,
-    QTreeWidget, QTreeWidgetItem, QStyle, QMenu,
+    QTreeWidget, QTreeWidgetItem, QStyle, QMenu, QShortcut,
 )
 
 
@@ -135,6 +135,7 @@ TRANS = {
         "menu_refresh_desc": "重新获取简介",
         "menu_hide": "隐藏此吧",
         "menu_unhide": "取消隐藏此吧",
+        "hint_toggle_hidden": "提示：按 Alt+Q 可显示 / 隐藏已隐藏的吧。",
         "desc_refresh_ok": "[%s] 简介已重新获取。",
         "desc_refresh_empty": "[%s] 该吧未填写简介。",
         "desc_refresh_fail": "[%s] 简介获取失败。",
@@ -386,6 +387,7 @@ TRANS = {
         "menu_refresh_desc": "Re-fetch description",
         "menu_hide": "Hide this forum",
         "menu_unhide": "Unhide this forum",
+        "hint_toggle_hidden": "Tip: press Alt+Q to show / hide hidden forums.",
         "desc_refresh_ok": "[%s] Description re-fetched.",
         "desc_refresh_empty": "[%s] This forum has no description.",
         "desc_refresh_fail": "[%s] Failed to fetch description.",
@@ -1685,6 +1687,7 @@ class MainWindow(QMainWindow):
         self._auto_attempted = set()  # 本次自动轮签流程已尝试切换过的账户 id, 防止失败账户反复死循环
         self._forum_names = set()    # 当前列表吧名, 用于日志中把吧名标白
         self._hidden = set(main.load_hidden().keys())  # 已隐藏吧名(仍签到, 不进日志, 不参与新帖)
+        self._show_hidden = False   # Alt+Q 临时开关: 是否在列表显示隐藏吧(仅内存, 不持久化)
         self._forum_names_sorted = []  # 按长度降序排序的吧名缓存, 避免每行日志重复排序
         # 全选/全不选逻辑态覆盖: None=各行以控件实际状态为准; True/False=逻辑上整体选中/未选,
         # 可视区外的勾选框暂不刷新视觉, 滚动进入视野时再补绘, 以此缓解批量绘制压力。
@@ -1805,6 +1808,9 @@ class MainWindow(QMainWindow):
         self.lw.verticalScrollBar().valueChanged.connect(lambda *_: self._sync_visible_checks())
         va.addWidget(self.lw, 1)
 
+        self._sc_toggle_hidden = QShortcut(QKeySequence("Alt+Q"), self)
+        self._sc_toggle_hidden.activated.connect(self._toggle_show_hidden)
+
         self.btn_start = QPushButton(self.t("start"))
         self.btn_start.setToolTip(self.t("start_tip"))
         self.btn_start.setMinimumHeight(36)
@@ -1909,6 +1915,8 @@ class MainWindow(QMainWindow):
                                   -self._completeness(by_name[n]),
                                   order_index.get(n, len(order))))
         for name in names:
+            if name in self._hidden and not self._show_hidden:
+                continue  # 隐藏吧默认不在 A 区域显示; Alt+Q 临时开启才可见
             f = by_name[name]
             item = QListWidgetItem()
             item.setSizeHint(QSize(60, 72))
@@ -2078,6 +2086,11 @@ class MainWindow(QMainWindow):
             self._hidden.add(name)
         else:
             self._hidden.discard(name)
+        self._populate(self._forums)
+
+    def _toggle_show_hidden(self):
+        """Alt+Q: 临时在主列表显示/收起已隐藏吧(仅内存开关, 不改变隐藏态本身)。"""
+        self._show_hidden = not self._show_hidden
         self._populate(self._forums)
 
     def _show_desc_menu(self, row, pos):
@@ -2270,15 +2283,29 @@ class MainWindow(QMainWindow):
 
     def _checked_targets(self):
         out = []
+        visible = set()
         for i in range(self.lw.count()):
             item = self.lw.item(i)
             row = self.lw.itemWidget(item)
             if row and self._row_checked(row):
+                name = item.data(Qt.UserRole)
                 out.append({
-                    "name": item.data(Qt.UserRole),
+                    "name": name,
                     "exp": row.exp,
                     "level": row.level,
                     "title": row.title,
+                })
+                visible.add(name)
+        # 隐藏吧不在主列表显示, 但仍正常参与签到: 从 _forums / 经验缓存兜底补入目标
+        for f in self._forums:
+            name = f.get("name") if isinstance(f, dict) else f
+            if name in self._hidden and name not in visible:
+                cached = main.get_cached_exp(name)
+                out.append({
+                    "name": name,
+                    "exp": str(f.get("exp", "") if isinstance(f, dict) else "") or cached.get("exp", ""),
+                    "level": str(f.get("level", "") if isinstance(f, dict) else "") or cached.get("level", ""),
+                    "title": str(f.get("title", "") if isinstance(f, dict) else "") or cached.get("title", ""),
                 })
         return out
 
@@ -2593,6 +2620,7 @@ class MainWindow(QMainWindow):
         self.tbs = None
         self.cache = main.load_cache()
         self._hidden = set(main.load_hidden().keys())
+        self._show_hidden = False
         self._has_success = False
         self._quit_clicks = 0
         self._apply_quit_style()
@@ -3653,6 +3681,8 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("log_fail_detail"), "warn")
             for kw, msg in visible_fail:
                 self._append_log("  - %s: %s" % (kw, msg), "error")
+        if self._hidden:
+            self._append_log(self.t("hint_toggle_hidden"), "white")
         if risk:
             summary += "\n" + self.t("risk_summary")
 
