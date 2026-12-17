@@ -713,13 +713,14 @@ def _suggest_rows(sess: requests.Session, name: str) -> list:
 
 
 def _js_unescape(s: str) -> str:
-    """反转义 JS 字符串内的 \\/ 与转义序列; 解码失败时保守兜底。"""
+    """反转义 JS 字符串内的 \\/ 与转义序列; 解码失败时保守兜底; 剔除 lone surrogate。"""
     if s is None:
         return ""
     try:
-        return codecs.decode(s, "unicode_escape").replace("\\/", "/")
+        s = codecs.decode(s, "unicode_escape").replace("\\/", "/")
     except Exception:
-        return s.replace("\\/", "/")
+        s = s.replace("\\/", "/")
+    return "".join(ch for ch in s if not (0xD800 <= ord(ch) <= 0xDFFF))
 
 
 def _fetch_mobile_forum(sess: requests.Session, name: str) -> dict:
@@ -754,6 +755,12 @@ def _fetch_mobile_forum(sess: requests.Session, name: str) -> dict:
         out["members"] = _g("member_num")
         ma = re.search(r'"avatar":"(http(?:[^"\\]|\\.)*)"', page)
         out["avatar"] = _js_unescape(ma.group(1)) if ma else ""
+        ms = re.search(r'"slogan":("(?:[^"\\]|\\.)*"|\d+)', page)
+        if ms:
+            v = ms.group(1)
+            out["slogan"] = _js_unescape(v[1:-1]) if v.startswith('"') else v
+        else:
+            out["slogan"] = ""
     except Exception:
         return {}
     return out
@@ -840,7 +847,7 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
 
     meta = {"fpic": "", "desc": "", "desc_en": "",
             "threads": "", "category": "", "category_en": ""}
-    # 移动主页为主渠道(主题帖数/分类/头像), 建议接口兜底并提供吧简介(移动主页无简介字段)
+    # 移动主页为主渠道(主题帖数/分类/头像/口号), 建议接口兜底; 简介取建议 forum_desc, 空则回退移动主页口号 slogan
     mobile = _fetch_mobile_forum(sess, name)
     sug = next((x for x in _suggest_rows(sess, name)
                 if x.get("fname") == name), None) or {}
@@ -858,7 +865,13 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
         c1 = str(sug.get("fclass1") or "")
         c2 = str(sug.get("fclass2") or "")
         meta["category"] = "/".join(x for x in (c1, c2) if x)
-    meta["desc"] = str(sug.get("forum_desc") or "")
+    desc = str(sug.get("forum_desc") or "").strip()
+    if not desc:
+        slogan = str(mobile.get("slogan") or "").strip()
+        # 口号退化为吧名(无实质简介)时视为空, 不回填
+        if slogan and slogan != name:
+            desc = slogan
+    meta["desc"] = desc
     hit = bool(mobile or sug)
 
     # 已从移动主页取到主题帖数, 预填 TTL 内存缓存, 避免短时间内重复请求
