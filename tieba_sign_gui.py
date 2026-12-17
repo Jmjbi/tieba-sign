@@ -120,6 +120,8 @@ TRANS = {
         "menu_up": "向上一行",
         "menu_down": "向下一行",
         "menu_bottom": "移至最下方",
+        "acc_up_tip": "切换至上一账户",
+        "acc_down_tip": "切换至下一账户",
         "menu_browse": "去吧里逛逛",
         "menu_new_top": "新帖置顶",
         "menu_new_reset": "恢复顺序",
@@ -367,6 +369,8 @@ TRANS = {
         "menu_up": "Move up",
         "menu_down": "Move down",
         "menu_bottom": "Move to bottom",
+        "acc_up_tip": "Switch to previous account",
+        "acc_down_tip": "Switch to next account",
         "menu_browse": "Open forum in browser",
         "menu_new_top": "Top new-post forums",
         "menu_new_reset": "Restore order",
@@ -1766,8 +1770,8 @@ class MainWindow(QMainWindow):
         self.btn_acc_down = QPushButton("▼")
         self.btn_acc_up.setFixedWidth(24)
         self.btn_acc_down.setFixedWidth(24)
-        self.btn_acc_up.setToolTip(self.t("menu_up"))
-        self.btn_acc_down.setToolTip(self.t("menu_down"))
+        self.btn_acc_up.setToolTip(self.t("acc_up_tip"))
+        self.btn_acc_down.setToolTip(self.t("acc_down_tip"))
         switch_row.addWidget(self.btn_switch, 1)
         arrow_col = QVBoxLayout()
         arrow_col.setSpacing(0)
