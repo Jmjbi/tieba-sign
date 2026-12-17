@@ -251,7 +251,6 @@ TRANS = {
         "log_verify_err_auto": "自动签到未能开始：登录校验异常：%s",
         "log_snapshot": "已从本地缓存加载 %d 个贴吧。",
         "log_snapshot2": "已从本地缓存加载 %d 个贴吧，正在后台刷新…",
-        "log_refreshing": "正在刷新列表，请稍候…",
         "refresh_busy": "正在刷新中，请稍候…",
         "busy_sign_or_fetch": "签到或列表拉取进行中，请稍候…",
         "fetching_list": "正在拉取关注列表…",
@@ -305,6 +304,7 @@ TRANS = {
         "menu_copy": "复制",
         "menu_copy_link": "复制链接地址",
         "menu_select_all": "全选",
+        "menu_clear_log": "清理屏幕输出",
     },
     "en": {
         "window_title": "Tieba Auto Sign",
@@ -490,7 +490,6 @@ TRANS = {
         "log_verify_err_auto": "Auto sign failed: verification error: %s",
         "log_snapshot": "Loaded %d forums from local cache.",
         "log_snapshot2": "Loaded %d forums from local cache; refreshing in background…",
-        "log_refreshing": "Refreshing list, please wait…",
         "refresh_busy": "Refreshing, please wait…",
         "busy_sign_or_fetch": "Busy: signing in or fetching the list, please wait…",
         "fetching_list": "Fetching followed list…",
@@ -552,6 +551,7 @@ TRANS = {
         "menu_copy": "Copy",
         "menu_copy_link": "Copy Link Location",
         "menu_select_all": "Select All",
+        "menu_clear_log": "Clear output",
     },
 }
 
@@ -1740,11 +1740,17 @@ class MainWindow(QMainWindow):
         self.log_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.log_view.customContextMenuRequested.connect(self._on_log_context_menu)
         vb.addWidget(self.log_view, 1)
+        # 底部按钮行: 查看新帖子(3) : 退出程序(5)
+        action_row = QHBoxLayout()
+        self.btn_new_threads = QPushButton(self.t("menu_new_threads"))
+        self.btn_new_threads.setMinimumHeight(36)
         self.btn_quit = QPushButton(self.t("quit"))
         self.btn_quit.setToolTip(self.t("quit_tip"))
         self.btn_quit.setMinimumHeight(36)
         self._apply_quit_style()
-        vb.addWidget(self.btn_quit)
+        action_row.addWidget(self.btn_new_threads, 3)
+        action_row.addWidget(self.btn_quit, 5)
+        vb.addLayout(action_row)
         body.addWidget(self.group_b)
         body.setStretchFactor(0, 1)
         body.setStretchFactor(1, 1)
@@ -1773,6 +1779,7 @@ class MainWindow(QMainWindow):
         self.btn_manage.clicked.connect(self.on_manage_account)
         self.btn_switch.clicked.connect(self.on_switch_account)
         self.btn_start.clicked.connect(self.on_start)
+        self.btn_new_threads.clicked.connect(self._refresh_thread_counts)
         self.btn_quit.clicked.connect(self.on_quit)
         self.btn_update.clicked.connect(lambda: self.on_check_update())
 
@@ -1940,7 +1947,11 @@ class MainWindow(QMainWindow):
             key = base.strip().lower()
             if key in labels:
                 act.setText(labels[key] + (sep + suffix if sep else ""))
-        menu.exec_(self.log_view.viewport().mapToGlobal(pos))
+        menu.addSeparator()
+        act_clear = menu.addAction(self.t("menu_clear_log"))
+        chosen = menu.exec_(self.log_view.viewport().mapToGlobal(pos))
+        if chosen is act_clear:
+            self.log_view.clear()
 
     def _show_avatar_menu(self, row, pos):
         """头像区域右键: 云端重新获取头像、去吧里逛逛、查看新帖子。"""
@@ -3351,9 +3362,7 @@ class MainWindow(QMainWindow):
             self._auto_route_after_sign(summary)
             return
 
-        # 手动签到完成: 后台统一拉取全量帖数并刷新新帖差额, 不阻塞结束框
-        self._refresh_thread_counts()
-
+        # 签到完成后不再自动拉取帖数/新帖差额; 新帖运算改为底部「查看新帖子」按钮手动触发
         box = QMessageBox(self)
         box.setWindowTitle(self.t("sign_stopped_title" if stopped else "sign_done_title"))
         box.setText(summary)
