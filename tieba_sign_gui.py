@@ -91,7 +91,9 @@ TRANS = {
         "group_a": "A · 关注的吧",
         "group_b": "B · 事件窗口",
         "refresh_btn": "获取贴吧信息",
-        "refreshing": "刷新中…",
+        "cancel_btn": "取消",
+        "cancelling": "取消中…",
+        "fetch_cancelled": "已取消列表获取。",
         "manage": "管理账户",
         "switch": "切换账户",
         "start": "开始签到",
@@ -328,7 +330,9 @@ TRANS = {
         "group_a": "A · Followed forums",
         "group_b": "B · Event log",
         "refresh_btn": "Refresh info",
-        "refreshing": "Refreshing…",
+        "cancel_btn": "Cancel",
+        "cancelling": "Cancelling…",
+        "fetch_cancelled": "List fetch cancelled.",
         "manage": "Manage accounts",
         "switch": "Switch account",
         "start": "Start signing",
@@ -1054,10 +1058,19 @@ class _LangWorker(QThread):
 
 
 class FetchWorker(_LangWorker):
-    """后台拉取关注列表。"""
+    """后台拉取关注列表; 支持中途取消(逐吧粒度, 取消不落半成品快照)。"""
 
     forums_ready = Signal(dict)
     failed = Signal(str)
+    cancelled = Signal()
+
+    def __init__(self, lang="zh", parent=None):
+        super().__init__(lang, parent)
+        self._stop = False
+
+    def request_stop(self):
+        """请求停止: 循环在下一个吧之前退出, 不写半成品快照/缓存。"""
+        self._stop = True
 
     def run(self):
         try:
@@ -1090,6 +1103,8 @@ class FetchWorker(_LangWorker):
             missing_info = []
             done_cache = main.load_cache()
             for f in forums:
+                if self._stop:
+                    break
                 # 逐吧口径: 今日已签的吧才联网取帖数; 未签吧沿用本地旧缓存, 不触发帖数联网
                 signed = main.is_done_today(done_cache, f["name"])
                 # 元信息/头像均为永久缓存: 命中本地缓存直接复用, 未命中才联网补取
@@ -1139,6 +1154,10 @@ class FetchWorker(_LangWorker):
                 if not f["avatar"] or not str(f.get("desc", "")).strip():
                     missing_info.append(f["name"])
 
+            if self._stop:
+                # 取消: 不写快照/缓存, 直接通知界面恢复按钮
+                self.cancelled.emit()
+                return
             main.save_list_snapshot(forums)
             main.save_meta_cache(meta_mp)
             main.save_avatar_meta(avatar_mp)
@@ -1675,12 +1694,7 @@ class MainWindow(QMainWindow):
         grid.setSpacing(6)
         self.btn_refresh = QPushButton(self.t("refresh_btn"))
         self.btn_refresh.setObjectName("btn_refresh")
-        self.btn_refresh.setStyleSheet(
-            "#btn_refresh { border: 2px solid #3b82f6; border-radius: 6px;"
-            " background: #262a33; color: #e6e9ef;"
-            " font-size: 13pt; font-weight: bold; }"
-            "#btn_refresh:disabled { border: 2px solid #3b82f6; color: #9aa0ab; }"
-        )
+        self._apply_refresh_style(False)
         self.btn_cloud = QPushButton(self.t("cloud_btn"))
         self.btn_cloud.setToolTip(self.t("cloud_tip"))
         self.btn_clear = QPushButton(self.t("clear_btn"))
@@ -2880,11 +2894,11 @@ class MainWindow(QMainWindow):
     # ---------- 刷新列表 ----------
     def on_refresh(self):
         if self.fetch_worker and self.fetch_worker.isRunning():
-            self.lbl_status.setText(self.t("refresh_busy"))
-            self._append_log(self.t("log_refreshing"))
+            self._cancel_fetch()
             return
-        self.btn_refresh.setEnabled(False)
-        self.btn_refresh.setText(self.t("refreshing"))
+        self.btn_refresh.setEnabled(True)
+        self.btn_refresh.setText(self.t("cancel_btn"))
+        self._apply_refresh_style(True)
         self.lbl_status.setText(self.t("fetching_list"))
         self._append_log(SEP_LINE, "white")
         self._append_log(self.t("log_refresh_start"))
@@ -2892,11 +2906,39 @@ class MainWindow(QMainWindow):
         self.fetch_worker = FetchWorker(lang=self.lang)
         self.fetch_worker.forums_ready.connect(self._on_forums)
         self.fetch_worker.failed.connect(self._on_fetch_failed)
+        self.fetch_worker.cancelled.connect(self._on_fetch_cancelled)
         self.fetch_worker.start()
 
-    def _on_forums(self, payload):
+    def _apply_refresh_style(self, cancel=False):
+        color = "#ff6b6b" if cancel else "#e6e9ef"
+        self.btn_refresh.setStyleSheet(
+            "#btn_refresh { border: 2px solid #3b82f6; border-radius: 6px;"
+            " background: #262a33; color:%s;"
+            " font-size: 13pt; font-weight: bold; }"
+            "#btn_refresh:disabled { border: 2px solid #3b82f6; color: #9aa0ab; }" % color)
+
+    def _cancel_fetch(self):
+        """获取中再次点击按钮: 请求后台停止, 按钮切到取消中态, 待 worker 收尾。"""
+        if self.fetch_worker and self.fetch_worker.isRunning():
+            self.fetch_worker.request_stop()
+            self.btn_refresh.setEnabled(False)
+            self.btn_refresh.setText(self.t("cancelling"))
+            self._apply_refresh_style(False)
+
+    def _reset_refresh_button(self):
+        """恢复刷新按钮默认文案/可用态/基础样式。"""
         self.btn_refresh.setEnabled(True)
         self.btn_refresh.setText(self.t("refresh_btn"))
+        self._apply_refresh_style(False)
+
+    def _on_fetch_cancelled(self):
+        """后台已取消: 恢复按钮, 提示已取消, 不刷新列表。"""
+        self._reset_refresh_button()
+        self.lbl_status.setText(self.t("fetch_cancelled"))
+        self._append_log(self.t("fetch_cancelled"), "warn")
+
+    def _on_forums(self, payload):
+        self._reset_refresh_button()
         if not isinstance(payload, dict):
             self.lbl_status.setText(self.t("fetch_failed_status"))
             self._append_log(self.t("log_format_err"), "error")
@@ -2972,8 +3014,7 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("thread_none"), "green")
 
     def _on_fetch_failed(self, msg):
-        self.btn_refresh.setEnabled(True)
-        self.btn_refresh.setText(self.t("refresh_btn"))
+        self._reset_refresh_button()
         self.lbl_status.setText(self.t("fetch_failed_status"))
         self._append_log(self.t("log_fetch_failed", msg), "error")
         self._show_message(self.t("tip"), msg, QMessageBox.Warning)
