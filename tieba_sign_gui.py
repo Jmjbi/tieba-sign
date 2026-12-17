@@ -130,6 +130,10 @@ TRANS = {
         "avatar_refresh": "重新获取头像",
         "avatar_refresh_ok": "[%s] 头像已重新获取。",
         "avatar_refresh_fail": "[%s] 云端索引未取到头像。",
+        "menu_refresh_desc": "重新获取简介",
+        "desc_refresh_ok": "[%s] 简介已重新获取。",
+        "desc_refresh_empty": "[%s] 该吧未填写简介。",
+        "desc_refresh_fail": "[%s] 简介获取失败。",
         "desc_empty": "暂无描述",
         "desc_missing": "未获取到描述",
         "tip_threads": "帖子 %s",
@@ -373,6 +377,10 @@ TRANS = {
         "avatar_refresh": "Re-fetch avatar",
         "avatar_refresh_ok": "[%s] Avatar re-fetched.",
         "avatar_refresh_fail": "[%s] Avatar not found in cloud index.",
+        "menu_refresh_desc": "Re-fetch description",
+        "desc_refresh_ok": "[%s] Description re-fetched.",
+        "desc_refresh_empty": "[%s] This forum has no description.",
+        "desc_refresh_fail": "[%s] Failed to fetch description.",
         "desc_empty": "No description available",
         "desc_missing": "No description fetched",
         "tip_threads": "Posts %s",
@@ -748,6 +756,7 @@ class ForumRow(QFrame):
     alt_selected = Signal(object)
     context_requested = Signal(object, object)  # row, 全局坐标(排序菜单)
     avatar_requested = Signal(object, object)  # row, 全局坐标(头像菜单)
+    desc_requested = Signal(object, object)  # row, 全局坐标(简介菜单)
 
     def __init__(self, name, avatar="", desc="", threads="",
                  category="", exp="", level="", title="", thread_delta=None,
@@ -852,7 +861,15 @@ class ForumRow(QFrame):
         return self.category_en if self.lang == "en" and self.category_en else self.category_zh
 
     def _current_desc(self) -> str:
-        return main.load_custom_desc(self.name) or self._cur_default_desc()
+        custom = main.load_custom_desc(self.name)
+        return custom or self._cur_default_desc()
+
+    def _desc_state(self) -> str:
+        """简介状态: text=有文字 / empty=成功无文字哨兵 / none=失败或未获取。"""
+        d = self._current_desc()
+        if main._desc_is_empty_ok(d):
+            return "empty"
+        return "text" if str(d or "").strip() else "none"
 
     def _has_other_info(self) -> bool:
         """除描述外是否已取到其他元信息(头像/帖子/分类)。"""
@@ -860,11 +877,14 @@ class ForumRow(QFrame):
                     or self.category_zh or self.category_en)
 
     def _desc_placeholder(self) -> str:
-        # 有其他信息但描述为空 -> 暂无描述; 完全未取到信息 -> 未获取到描述
-        return _tr(self.lang, "desc_empty" if self._has_other_info() else "desc_missing")
+        # 成功无文字 -> 暂无描述; 获取失败/未获取 -> 未获取到描述
+        return _tr(self.lang, "desc_empty" if self._desc_state() == "empty" else "desc_missing")
 
     def _refresh_desc(self):
-        self.desc_label.setText(self._current_desc() or self._desc_placeholder())
+        disp = self._current_desc()
+        if main._desc_is_empty_ok(disp):
+            disp = ""
+        self.desc_label.setText(disp or self._desc_placeholder())
         tip = []
         if self.threads:
             tip.append(_tr(self.lang, "tip_threads", self.threads))
@@ -893,6 +913,9 @@ class ForumRow(QFrame):
                     self.alt_selected.emit(self)
                 return True
         if hasattr(self, "desc_label") and obj is self.desc_label:
+            if event.type() == QEvent.ContextMenu:
+                self.desc_requested.emit(self, event.globalPos())
+                return True
             if event.type() == QEvent.MouseButtonDblClick:
                 self._begin_edit_desc()
                 return True
@@ -905,7 +928,10 @@ class ForumRow(QFrame):
         if self._editing:
             return
         self._editing = True
-        self.desc_edit.setText(main.load_custom_desc(self.name) or self._cur_default_desc())
+        default = self._cur_default_desc()
+        if main._desc_is_empty_ok(default):
+            default = ""
+        self.desc_edit.setText(main.load_custom_desc(self.name) or default)
         self.desc_label.hide()
         self.desc_edit.show()
         self.desc_edit.setFocus()
@@ -1166,8 +1192,11 @@ class FetchWorker(_LangWorker):
                         if str(f.get(_k, "")).strip():
                             entry[_k] = f.get(_k, "")
 
-                # 头像或简介任一缺失即列入待补名单(已先用旧快照兜底, 仍为空才计入)
-                if not f["avatar"] or not str(f.get("desc", "")).strip():
+                # 头像或简介任一缺失即列入待补名单; 简介"成功无文字哨兵"与用户自定义均视为非空
+                desc = str(f.get("desc", ""))
+                desc_ok = bool(desc.strip()) or main._desc_is_empty_ok(desc) \
+                    or bool(main.load_custom_desc(f["name"]))
+                if not f["avatar"] or not desc_ok:
                     missing_info.append(f["name"])
 
             if self._stop:
@@ -1874,6 +1903,7 @@ class MainWindow(QMainWindow):
             row.alt_selected.connect(self._on_alt_select)
             row.context_requested.connect(self._show_row_menu)
             row.avatar_requested.connect(self._show_avatar_menu)
+            row.desc_requested.connect(self._show_desc_menu)
             row.check.clicked.connect(self._on_manual_toggle)
         self._preserved_order = None
         self._refresh_done_hints()
@@ -2006,6 +2036,16 @@ class MainWindow(QMainWindow):
         elif chosen is act_new:
             self._refresh_thread_counts(target_name=row.name)
 
+    def _show_desc_menu(self, row, pos):
+        """简介区域右键: 重新获取简介(联网重取并覆盖用户自定义输入, 仅本吧)。"""
+        if self._row_index(row) < 0:
+            return
+        menu = QMenu(self)
+        act_refresh = menu.addAction(self.t("menu_refresh_desc"))
+        chosen = menu.exec(pos)
+        if chosen is act_refresh:
+            self._refresh_desc(row)
+
     def _refresh_avatar(self, row):
         """从 GitHub 云端索引取头像直链下载(仅头像, 不含其他信息); 取不到仅记录失败。"""
         url = main.cloud_avatar_url(row.name)
@@ -2032,6 +2072,39 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("avatar_refresh_ok", row.name))
         else:
             self._append_log(self.t("avatar_refresh_fail", row.name), "warn")
+
+    def _refresh_desc(self, row):
+        """联网重取本吧简介, 覆盖用户自定义输入; 成功无文字写哨兵, 失败保留旧值并提示。"""
+        sess = self.sess
+        if sess is None and self.cfg:
+            try:
+                sess = main.build_session(self.cfg)
+            except Exception:
+                sess = None
+        if sess is None:
+            self._append_log(self.t("desc_refresh_fail", row.name), "error")
+            return
+        try:
+            desc, status = main.refetch_desc(sess, row.name)
+        except Exception as e:
+            self._append_log(self.t("desc_refresh_fail", row.name), "error")
+            return
+        if status == "failed":
+            self._append_log(self.t("desc_refresh_fail", row.name), "warn")
+            return
+        # 回写行控件与内存列表; 翻译缓存的旧英文随重取作废, 留待下次本地化
+        row.desc_zh = desc
+        row.desc_en = ""
+        for f in self._forums:
+            if isinstance(f, dict) and f.get("name") == row.name:
+                f["desc"] = desc
+                f["desc_en"] = ""
+                break
+        row._refresh_desc()
+        if status == "empty":
+            self._append_log(self.t("desc_refresh_empty", row.name), "warn")
+        else:
+            self._append_log(self.t("desc_refresh_ok", row.name))
 
     def _move_row_to(self, row, mode: str):
         """把指定行移动到目标位置: 走模型 moveRow 整体迁移 item 及其卡片控件,
