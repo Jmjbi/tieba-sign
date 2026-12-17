@@ -507,6 +507,11 @@ def localize_meta(meta: dict, lang: str, tcache: dict = None) -> dict:
 
     desc_zh = meta.get("desc", "") or ""
     cat_zh = meta.get("category", "") or ""
+    # 成功无文字哨兵不参与翻译, 原样保留
+    if _desc_is_empty_ok(desc_zh):
+        meta["desc_en"] = DESC_EMPTY_OK
+        meta["category_en"] = cat_zh
+        return meta
     desc_en = entry.get("desc_en") or ""
     cat_en = entry.get("category_en") or ""
 
@@ -787,9 +792,20 @@ def _thread_num_with_cache(sess: requests.Session, name: str, fallback: str):
 
 _META_REFRESH_TTL = 1800  # 残缺静态信息重试间隔(秒, 30 分钟), 避免对永久空简介吧反复打接口
 
+# 联网成功但贴吧侧未填写简介文字时, desc 字段写入的占位哨兵: 用以区分"成功无文字"与
+# "获取失败"。哨兵非空, 完整性判定视为简介已取到(不列入缺失名单); 界面显示"暂无描述"。
+DESC_EMPTY_OK = "__desc_empty_ok__"
+
+
+def _desc_is_empty_ok(desc) -> bool:
+    return str(desc or "") == DESC_EMPTY_OK
+
 
 def _meta_is_complete(meta: dict) -> bool:
-    """头像直链与简介均非空视为信息齐全; 帖数/分类可空, 不计入完整性判定。"""
+    """头像直链与简介均非空视为信息齐全; 帖数/分类可空, 不计入完整性判定。
+
+    简介为成功无文字哨兵 DESC_EMPTY_OK 时也算齐全(贴吧侧本就没填, 不再反复补缺)。
+    """
     return bool(str(meta.get("fpic") or "").strip()
                 and str(meta.get("desc") or "").strip())
 
@@ -831,7 +847,7 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
     if isinstance(cached, dict):
         # 历史缓存条目可能缺部分字段, 补齐默认空值, 避免下游下标取值抛 KeyError
         for k in ("fpic", "desc", "desc_en", "threads",
-                  "category", "category_en"):
+                  "category", "category_en", "desc_status"):
             cached.setdefault(k, "")
         # 帖数易变, 短 TTL 内复用上次结果, 过期才联网; 失败则保留缓存旧值
         # fetch_threads=False 时不联网取帖数, 直接沿用缓存旧值
@@ -846,7 +862,7 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
         cached = {}
 
     meta = {"fpic": "", "desc": "", "desc_en": "",
-            "threads": "", "category": "", "category_en": ""}
+            "threads": "", "category": "", "category_en": "", "desc_status": ""}
     # 移动主页为主渠道(主题帖数/分类/头像/口号), 建议接口兜底; 简介取建议 forum_desc, 空则回退移动主页口号 slogan
     mobile = _fetch_mobile_forum(sess, name)
     sug = next((x for x in _suggest_rows(sess, name)
@@ -871,8 +887,16 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
         # 口号退化为吧名(无实质简介)时视为空, 不回填
         if slogan and slogan != name:
             desc = slogan
-    meta["desc"] = desc
     hit = bool(mobile or sug)
+    if hit:
+        # 请求成功: 有文字记 ok, 无文字写哨兵记 empty(区别于获取失败)
+        meta["desc_status"] = "ok" if desc else "empty"
+        if not desc:
+            desc = DESC_EMPTY_OK
+    else:
+        # 获取失败: 不写哨兵, 保留旧值/空, 状态记 failed
+        meta["desc_status"] = "failed"
+    meta["desc"] = desc
 
     # 已从移动主页取到主题帖数, 预填 TTL 内存缓存, 避免短时间内重复请求
     if fetch_threads and meta["threads"]:
@@ -882,11 +906,14 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
     if hit:
         # 合并补缺: 静态字段只补空、已有有效值保留不被覆盖; 帖数易变, 新值非空即刷新
         merged = dict(cached)
-        for k in ("fpic", "desc", "desc_en", "threads", "category", "category_en"):
+        for k in ("fpic", "desc", "desc_en", "threads", "category",
+                  "category_en", "desc_status"):
             merged.setdefault(k, "")
         for k in ("fpic", "desc", "desc_en", "category", "category_en"):
             if not str(merged.get(k) or "").strip() and str(meta.get(k) or "").strip():
                 merged[k] = meta[k]
+        # 简介状态随本次联网结果刷新(成功 ok/empty, 失败 failed)
+        merged["desc_status"] = meta["desc_status"]
         if fetch_threads and str(meta.get("threads") or "").strip():
             merged["threads"] = meta["threads"]
         merged["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1286,6 +1313,38 @@ def set_desc(name: str, text: str) -> None:
 
 def load_custom_desc(name: str) -> str:
     return load_desc_map().get(name, "")
+
+
+def refetch_desc(sess, name: str) -> tuple:
+    """强制联网重取单吧简介, 覆盖本地缓存与用户自定义描述。
+
+    返回 (desc, status): status ∈ ok / empty / failed。
+    - ok: 取到简介文字; empty: 成功但贴吧侧无简介(写哨兵); failed: 接口未取到页面。
+    仅回写简介字段, 不动头像/帖数/分类等其他元信息。
+    """
+    mobile = _fetch_mobile_forum(sess, name)
+    sug = next((x for x in _suggest_rows(sess, name)
+                if x.get("fname") == name), None) or {}
+    hit = bool(mobile or sug)
+    desc = str(sug.get("forum_desc") or "").strip()
+    if not desc:
+        slogan = str(mobile.get("slogan") or "").strip()
+        if slogan and slogan != name:
+            desc = slogan
+    if not hit:
+        return "", "failed"
+    status = "ok" if desc else "empty"
+    if not desc:
+        desc = DESC_EMPTY_OK
+    # 覆盖用户自定义输入: 清除 desc_map 中该吧的自定义条目
+    set_desc(name, "")
+    mp = load_meta_cache()
+    entry = mp.setdefault(name, {})
+    entry["desc"] = desc
+    entry["desc_status"] = status
+    entry["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    save_meta_cache(mp)
+    return desc, status
 
 
 # ---------- 列表排序(原始吧名顺序, 永久保存) ----------
