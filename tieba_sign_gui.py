@@ -133,6 +133,8 @@ TRANS = {
         "avatar_refresh_ok": "[%s] 头像已重新获取。",
         "avatar_refresh_fail": "[%s] 云端索引未取到头像。",
         "menu_refresh_desc": "重新获取简介",
+        "menu_hide": "隐藏此吧",
+        "menu_unhide": "取消隐藏此吧",
         "desc_refresh_ok": "[%s] 简介已重新获取。",
         "desc_refresh_empty": "[%s] 该吧未填写简介。",
         "desc_refresh_fail": "[%s] 简介获取失败。",
@@ -382,6 +384,8 @@ TRANS = {
         "avatar_refresh_ok": "[%s] Avatar re-fetched.",
         "avatar_refresh_fail": "[%s] Avatar not found in cloud index.",
         "menu_refresh_desc": "Re-fetch description",
+        "menu_hide": "Hide this forum",
+        "menu_unhide": "Unhide this forum",
         "desc_refresh_ok": "[%s] Description re-fetched.",
         "desc_refresh_empty": "[%s] This forum has no description.",
         "desc_refresh_fail": "[%s] Failed to fetch description.",
@@ -1680,6 +1684,7 @@ class MainWindow(QMainWindow):
         self._auto_run = False      # 本次是否由自动签到触发(结束后弹倒计时退出框)
         self._auto_attempted = set()  # 本次自动轮签流程已尝试切换过的账户 id, 防止失败账户反复死循环
         self._forum_names = set()    # 当前列表吧名, 用于日志中把吧名标白
+        self._hidden = set(main.load_hidden().keys())  # 已隐藏吧名(仍签到, 不进日志, 不参与新帖)
         self._forum_names_sorted = []  # 按长度降序排序的吧名缓存, 避免每行日志重复排序
         # 全选/全不选逻辑态覆盖: None=各行以控件实际状态为准; True/False=逻辑上整体选中/未选,
         # 可视区外的勾选框暂不刷新视觉, 滚动进入视野时再补绘, 以此缓解批量绘制压力。
@@ -1899,7 +1904,8 @@ class MainWindow(QMainWindow):
         # 次键: 信息完整度(有头像 > 有描述 > 其他);
         # 末键: 同一分组内沿用用户拖拽保存的顺序, 新贴吧排在同组老项之后
         names = list(by_name.keys())
-        names.sort(key=lambda n: (0 if not main.is_done_today(self.cache, n) else 1,
+        names.sort(key=lambda n: (1 if n in self._hidden else 0,
+                                  0 if not main.is_done_today(self.cache, n) else 1,
                                   -self._completeness(by_name[n]),
                                   order_index.get(n, len(order))))
         for name in names:
@@ -2051,6 +2057,8 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         act_browse = menu.addAction(self.t("menu_browse"))
         act_new = menu.addAction(self.t("menu_new_threads_one"))
+        hidden = row.name in self._hidden
+        act_hide = menu.addAction(self.t("menu_unhide" if hidden else "menu_hide"))
         chosen = menu.exec(pos)
         if chosen is act_refresh:
             self._refresh_avatar(row)
@@ -2058,6 +2066,19 @@ class MainWindow(QMainWindow):
             self._open_forum(row)
         elif chosen is act_new:
             self._refresh_thread_counts(target_name=row.name)
+        elif chosen is act_hide:
+            self._toggle_hidden(row)
+
+    def _toggle_hidden(self, row):
+        """切换隐藏态: 持久化后重载列表(沉底仅排序规则, 不写排序缓存)。"""
+        name = row.name
+        hidden = name not in self._hidden
+        main.set_hidden(name, hidden)
+        if hidden:
+            self._hidden.add(name)
+        else:
+            self._hidden.discard(name)
+        self._populate(self._forums)
 
     def _show_desc_menu(self, row, pos):
         """简介区域右键: 重新获取简介(联网重取并覆盖用户自定义输入, 仅本吧)。"""
@@ -2266,7 +2287,9 @@ class MainWindow(QMainWindow):
             return  # 临时置顶视图仅内存, 不写入用户自定排序
         order = []
         for i in range(self.lw.count()):
-            order.append(self.lw.item(i).data(Qt.UserRole))
+            name = self.lw.item(i).data(Qt.UserRole)
+            if name not in self._hidden:  # 隐藏吧沉底仅排序规则, 不计入排序缓存
+                order.append(name)
         main.save_order(order)
 
     def _refresh_done_hints(self):
@@ -2378,6 +2401,26 @@ class MainWindow(QMainWindow):
             cursor.insertHtml("<br>".join(parts) + "<br>")
         self.log_view.setTextCursor(cursor)
         self.log_view.ensureCursorVisible()
+
+    def _is_hidden_text(self, text: str, bracket: bool = True) -> bool:
+        """文本是否涉及隐藏吧; bracket=True 按 [吧名] 标记匹配, 否则按子串匹配(状态栏进度)。"""
+        if not self._hidden or not text:
+            return False
+        for n in self._hidden:
+            if not n:
+                continue
+            if ("[%s]" % n) in text or (not bracket and n in text):
+                return True
+        return False
+
+    def _on_sign_log(self, text):
+        # 隐藏吧仍签到, 但其相关记录不写入日志
+        if not self._is_hidden_text(text):
+            self._append_log(text)
+
+    def _on_sign_progress(self, p):
+        if not self._is_hidden_text(p, bracket=False):
+            self.lbl_status.setText(p)
 
     def _append_html(self, html: str):
         """直接插入已构造好的富文本(不再经过正则重绘)。"""
@@ -2549,6 +2592,7 @@ class MainWindow(QMainWindow):
         self.sess = None
         self.tbs = None
         self.cache = main.load_cache()
+        self._hidden = set(main.load_hidden().keys())
         self._has_success = False
         self._quit_clicks = 0
         self._apply_quit_style()
@@ -3200,6 +3244,8 @@ class MainWindow(QMainWindow):
         if not self._forums:
             return
         if target_name:
+            if target_name in self._hidden:
+                return  # 隐藏吧不参与新帖运算
             target = next((f for f in self._forums
                            if isinstance(f, dict) and f.get("name") == target_name), None)
             if target is None:
@@ -3207,8 +3253,11 @@ class MainWindow(QMainWindow):
             targets = [target]
             self._thread_target = target_name
         else:
-            targets = self._forums
+            targets = [f for f in self._forums
+                       if not (isinstance(f, dict) and f.get("name") in self._hidden)]
             self._thread_target = None
+        if not targets:
+            return  # 其余吧均已隐藏, 无可参与新帖运算的吧
         sess = self.sess
         if sess is None and self.cfg:
             try:
@@ -3486,7 +3535,8 @@ class MainWindow(QMainWindow):
         for t in targets:
             (skipped if main.is_done_today(self.cache, t["name"]) else todo).append(t)
         for t in skipped:
-            self._append_log(self.t("log_skip", t["name"]))
+            if t["name"] not in self._hidden:  # 隐藏吧跳过提示不进日志
+                self._append_log(self.t("log_skip", t["name"]))
         if not todo:
             self._append_log(self.t("log_all_done"))
             self._has_success = True
@@ -3543,8 +3593,8 @@ class MainWindow(QMainWindow):
         self.sign_worker = SignWorker(
             self.cfg, self.sess, self.tbs, todo, lang=self.lang,
             account_label=self.cfg.get("account_label", ""))
-        self.sign_worker.log.connect(self._append_log)
-        self.sign_worker.progress.connect(lambda p: self.lbl_status.setText(p))
+        self.sign_worker.log.connect(self._on_sign_log)
+        self.sign_worker.progress.connect(self._on_sign_progress)
         self.sign_worker.finished_run.connect(self._on_sign_done)
         self.sign_worker.start()
 
@@ -3598,9 +3648,10 @@ class MainWindow(QMainWindow):
         if self.sign_worker and self.sign_worker.total_wall_ms:
             self._append_log(self.t("log_total_wall",
                                     "%.2f s" % (self.sign_worker.total_wall_ms / 1000)))
-        if failures:
+        visible_fail = [(kw, msg) for kw, msg in failures if kw not in self._hidden]
+        if visible_fail:
             self._append_log(self.t("log_fail_detail"), "warn")
-            for kw, msg in failures:
+            for kw, msg in visible_fail:
                 self._append_log("  - %s: %s" % (kw, msg), "error")
         if risk:
             summary += "\n" + self.t("risk_summary")

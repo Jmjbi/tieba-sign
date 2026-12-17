@@ -110,6 +110,10 @@ def _translate_path() -> str:
     return os.path.join(_acc_dir(), "translate_cache.json")
 
 
+def _hidden_path() -> str:
+    return os.path.join(_acc_dir(), "hidden_map.json")
+
+
 def _load_json(path: str, default):
     """读取 JSON 缓存; 缺失/损坏/类型不符时返回 default。"""
     if not os.path.exists(path):
@@ -1391,6 +1395,28 @@ def load_order() -> list:
 
 def save_order(order: list) -> None:
     _save_json(_order_path(), list(order))
+
+
+# ---------- 隐藏吧(仍签到、不进日志、不参与新帖运算; 沉底仅排序规则, 不写排序缓存) ----------
+def load_hidden() -> dict:
+    return _load_json(_hidden_path(), {})
+
+
+def save_hidden(mp: dict) -> None:
+    _save_json(_hidden_path(), mp, guard=True)
+
+
+def is_hidden(name: str) -> bool:
+    return bool(load_hidden().get(name))
+
+
+def set_hidden(name: str, hidden: bool) -> None:
+    mp = load_hidden()
+    if hidden:
+        mp[name] = True
+    else:
+        mp.pop(name, None)
+    save_hidden(mp)
 
 
 # 各等级累计所需经验阈值(升到该等级至少需要的经验值), 取自贴吧等级对照表
