@@ -1740,7 +1740,7 @@ class MainWindow(QMainWindow):
         self.log_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.log_view.customContextMenuRequested.connect(self._on_log_context_menu)
         vb.addWidget(self.log_view, 1)
-        # 底部按钮行: 查看新帖子(3) : 退出程序(5)
+        # 底部按钮行: 退出程序(5) 在左, 查看新帖子(3) 在右; 新帖:退出 = 3:5
         action_row = QHBoxLayout()
         self.btn_new_threads = QPushButton(self.t("menu_new_threads"))
         self.btn_new_threads.setMinimumHeight(36)
@@ -1748,8 +1748,8 @@ class MainWindow(QMainWindow):
         self.btn_quit.setToolTip(self.t("quit_tip"))
         self.btn_quit.setMinimumHeight(36)
         self._apply_quit_style()
-        action_row.addWidget(self.btn_new_threads, 3)
         action_row.addWidget(self.btn_quit, 5)
+        action_row.addWidget(self.btn_new_threads, 3)
         vb.addLayout(action_row)
         body.addWidget(self.group_b)
         body.setStretchFactor(0, 1)
