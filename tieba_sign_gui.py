@@ -53,7 +53,7 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角)
-APP_VERSION = "v1.5.4"
+APP_VERSION = "v1.6.0"
 # GitHub 仓库主页(最新版本提示框提供入口)
 REPO_URL = "https://github.com/Jmjbi/tieba-sign"
 
