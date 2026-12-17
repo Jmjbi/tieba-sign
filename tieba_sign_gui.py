@@ -1147,11 +1147,10 @@ class FetchWorker(_LangWorker):
             for f in forums:
                 if self._stop:
                     break
-                # 逐吧口径: 今日已签的吧才联网取帖数; 未签吧沿用本地旧缓存, 不触发帖数联网
-                signed = main.is_done_today(done_cache, f["name"])
-                # 元信息/头像均为永久缓存: 命中本地缓存直接复用, 未命中才联网补取
+                # 获取信息只补元信息(头像/简介/分类/经验等级称号), 不联网拉帖数、不算新帖差额;
+                # 帖数与新帖运算完全由「查看新帖子」链路(ThreadCountWorker)独立完成
                 meta = main.fetch_forum_meta(
-                    sess, f["name"], meta_mp=meta_mp, fetch_threads=signed)
+                    sess, f["name"], meta_mp=meta_mp, fetch_threads=False)
                 meta["name"] = f["name"]
                 main.localize_meta(meta, self.lang, tcache=tcache)
                 f["desc"] = meta.get("desc", "")
@@ -3060,27 +3059,12 @@ class MainWindow(QMainWindow):
         forums = payload.get("forums", [])
         self._forums = forums
         missing_info = payload.get("missing_info", [])
-        deltas = main.update_thread_counts(forums)
-        for f in forums:
-            if isinstance(f, dict):
-                f["thread_delta"] = deltas.get(f.get("name"))
+        # 仅刷新元信息展示; 不算帖数差额、不打新帖日志(新帖运算由「查看新帖子」独立链路完成)
         self._populate(forums)
         self.lbl_status.setText(self.t("log_fetched", len(forums)))
         self._append_log(self.t("log_fetched2", len(forums)), count_color="#ffb74d")
         if missing_info:
             self._append_log(self.t("log_missing_info", self.t("join_sep").join(missing_info)), "warn")
-        new_threads = []
-        link_names = set()
-        for f in forums:
-            if isinstance(f, dict):
-                d = f.get("thread_delta")
-                if isinstance(d, (int, float)) and d > 0:
-                    new_threads.append("%s +%d" % (f.get("name"), d))
-                    link_names.add(f.get("name"))
-        if new_threads:
-            self._append_log(self.t("log_new_threads",
-                                    self.t("join_sep").join(new_threads)),
-                             count_color="#ffb74d", link_names=link_names)
 
     def _set_thread_btn_busy(self, busy: bool):
         """新帖运算进行中按钮切「取消操作」, 结束/取消/失败后恢复原名。"""
