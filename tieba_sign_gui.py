@@ -1703,6 +1703,9 @@ class MainWindow(QMainWindow):
             "QGroupBox { font-weight: bold; border: 1px solid #555;"
             " border-radius: 6px; margin-top: 12px; padding-top: 10px; }"
             "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 6px; }"
+            "QWidget#switchHost { border: 1px solid #4a4f5a; border-radius: 6px; background: #262a33; }"
+            "QWidget#switchHost QPushButton { border: none; background: transparent; color: #e6e9ef; }"
+            "QWidget#switchHost QPushButton:hover { background: #333844; border-radius: 4px; }"
         )
 
         central = QWidget()
@@ -1752,28 +1755,33 @@ class MainWindow(QMainWindow):
         self.btn_cloud.setToolTip(self.t("cloud_tip"))
         self.btn_clear = QPushButton(self.t("clear_btn"))
         self.btn_manage = QPushButton(self.t("manage"))
+        # 复合账户切换按钮: 外壳一个整体, 主区=弹窗切换, 右侧竖列 ▲/▼=快速循环切换
+        switch_host = QWidget()
+        switch_host.setObjectName("switchHost")
+        switch_row = QHBoxLayout(switch_host)
+        switch_row.setContentsMargins(8, 0, 4, 0)
+        switch_row.setSpacing(4)
         self.btn_switch = QPushButton(self.t("switch"))
-        # 切换账户右侧上下箭头: 快速循环切换上/下一个账户
-        switch_row = QHBoxLayout()
-        switch_row.setSpacing(2)
         self.btn_acc_up = QPushButton("▲")
         self.btn_acc_down = QPushButton("▼")
-        self.btn_acc_up.setFixedWidth(26)
-        self.btn_acc_down.setFixedWidth(26)
+        self.btn_acc_up.setFixedWidth(24)
+        self.btn_acc_down.setFixedWidth(24)
         self.btn_acc_up.setToolTip(self.t("menu_up"))
         self.btn_acc_down.setToolTip(self.t("menu_down"))
         switch_row.addWidget(self.btn_switch, 1)
-        switch_row.addWidget(self.btn_acc_up)
-        switch_row.addWidget(self.btn_acc_down)
-        for b in (self.btn_cloud, self.btn_clear, self.btn_manage, self.btn_switch,
-                  self.btn_acc_up, self.btn_acc_down):
+        arrow_col = QVBoxLayout()
+        arrow_col.setSpacing(0)
+        arrow_col.addWidget(self.btn_acc_up)
+        arrow_col.addWidget(self.btn_acc_down)
+        switch_row.addLayout(arrow_col)
+        for b in (self.btn_cloud, self.btn_clear, self.btn_manage, switch_host):
             b.setMinimumHeight(32)
         self.btn_refresh.setMinimumHeight(56)
         grid.addWidget(self.btn_refresh, 0, 0, 2, 1)
         grid.addWidget(self.btn_cloud, 0, 1)
         grid.addWidget(self.btn_clear, 1, 1)
         grid.addWidget(self.btn_manage, 0, 2)
-        grid.addLayout(switch_row, 1, 2)
+        grid.addWidget(switch_host, 1, 2)
         grid.setColumnStretch(0, 2)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
