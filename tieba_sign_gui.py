@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
     QLabel, QPushButton, QListWidget, QListWidgetItem, QTextBrowser,
     QMessageBox, QGroupBox, QCheckBox, QFrame, QLineEdit,
     QDialogButtonBox, QComboBox, QDialog, QFormLayout, QSplitter,
-    QTreeWidget, QTreeWidgetItem, QStyle, QMenu, QFileDialog,
+    QTreeWidget, QTreeWidgetItem, QStyle, QMenu,
 )
 
 
@@ -122,12 +122,8 @@ TRANS = {
         "menu_new_reset": "恢复顺序",
         "menu_new_threads": "查看新帖子",
         "avatar_refresh": "重新获取头像",
-        "avatar_local": "本地上传图片",
-        "avatar_pick_title": "选择头像图片",
         "avatar_refresh_ok": "[%s] 头像已重新获取。",
-        "avatar_refresh_fail": "[%s] 联网未取到头像，请从本地选择图片。",
-        "avatar_local_ok": "[%s] 头像已替换为本地图片。",
-        "avatar_read_fail": "[%s] 头像读取失败。",
+        "avatar_refresh_fail": "[%s] 云端索引未取到头像。",
         "desc_empty": "暂无描述",
         "desc_missing": "未获取到描述",
         "tip_threads": "帖子 %s",
@@ -363,12 +359,8 @@ TRANS = {
         "menu_new_reset": "Restore order",
         "menu_new_threads": "View new posts",
         "avatar_refresh": "Re-fetch avatar",
-        "avatar_local": "Upload local image",
-        "avatar_pick_title": "Choose avatar image",
         "avatar_refresh_ok": "[%s] Avatar re-fetched.",
-        "avatar_refresh_fail": "[%s] Avatar not online; choose a local image.",
-        "avatar_local_ok": "[%s] Avatar replaced with local image.",
-        "avatar_read_fail": "[%s] Failed to read avatar.",
+        "avatar_refresh_fail": "[%s] Avatar not found in cloud index.",
         "desc_empty": "No description available",
         "desc_missing": "No description fetched",
         "tip_threads": "Posts %s",
@@ -874,7 +866,7 @@ class ForumRow(QFrame):
         if obj is getattr(self, "name_label", None) and event.type() == QEvent.ContextMenu:
             self.context_requested.emit(self, event.globalPos())
             return True
-        # 头像区域右键: 弹出头像菜单(重新获取 / 本地上传)。
+        # 头像区域右键: 弹出头像菜单(重新获取 / 去吧里逛逛 / 查看新帖子)。
         if obj is self.avatar_label and event.type() == QEvent.ContextMenu:
             self.avatar_requested.emit(self, event.globalPos())
             return True
@@ -1937,27 +1929,24 @@ class MainWindow(QMainWindow):
         menu.exec_(self.log_view.viewport().mapToGlobal(pos))
 
     def _show_avatar_menu(self, row, pos):
-        """头像区域右键: 重新联网获取头像, 或本地选图上传。"""
+        """头像区域右键: 云端重新获取头像、去吧里逛逛、查看新帖子。"""
         if self._row_index(row) < 0:
             return
         menu = QMenu(self)
         act_refresh = menu.addAction(self.t("avatar_refresh"))
-        act_local = menu.addAction(self.t("avatar_local"))
-        act_new = menu.addAction(self.t("menu_new_threads"))
         menu.addSeparator()
         act_browse = menu.addAction(self.t("menu_browse"))
+        act_new = menu.addAction(self.t("menu_new_threads"))
         chosen = menu.exec(pos)
         if chosen is act_refresh:
             self._refresh_avatar(row)
-        elif chosen is act_local:
-            self._pick_local_avatar(row)
-        elif chosen is act_new:
-            self._refresh_thread_counts()
         elif chosen is act_browse:
             self._open_forum(row)
+        elif chosen is act_new:
+            self._refresh_thread_counts()
 
     def _refresh_avatar(self, row):
-        """从 GitHub 云端索引取头像直链下载(仅头像, 不含其他信息); 取不到/失败回退本地选图。"""
+        """从 GitHub 云端索引取头像直链下载(仅头像, 不含其他信息); 取不到仅记录失败。"""
         url = main.cloud_avatar_url(row.name)
         path = None
         if url:
@@ -1982,28 +1971,6 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("avatar_refresh_ok", row.name))
         else:
             self._append_log(self.t("avatar_refresh_fail", row.name), "warn")
-            self._pick_local_avatar(row)
-
-    def _pick_local_avatar(self, row):
-        """从本地选择图片, 落盘进头像永久缓存并刷新显示。"""
-        picked, _ = QFileDialog.getOpenFileName(
-            self, self.t("avatar_pick_title"), "",
-            "Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)")
-        if not picked:
-            return
-        try:
-            with open(picked, "rb") as f:
-                body = f.read()
-        except Exception:
-            self._append_log(self.t("avatar_read_fail", row.name), "error")
-            return
-        saved = main.save_local_avatar(row.name, body)
-        if saved:
-            row.set_avatar(saved)
-            row.avatar_path = saved
-            self._append_log(self.t("avatar_local_ok", row.name))
-        else:
-            self._append_log(self.t("avatar_read_fail", row.name), "error")
 
     def _move_row_to(self, row, mode: str):
         """把指定行移动到目标位置: 走模型 moveRow 整体迁移 item 及其卡片控件,
