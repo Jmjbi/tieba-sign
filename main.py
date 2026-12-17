@@ -1341,6 +1341,7 @@ def refetch_desc(sess, name: str) -> tuple:
     mp = load_meta_cache()
     entry = mp.setdefault(name, {})
     entry["desc"] = desc
+    entry["desc_en"] = ""  # 旧英文翻译随本次重取作废, 留待下次本地化
     entry["desc_status"] = status
     entry["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save_meta_cache(mp)
