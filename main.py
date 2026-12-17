@@ -535,7 +535,7 @@ def update_thread_counts(forums: list) -> dict:
     本次成功取到帖数的吧更新基准; 未取到的沿用旧基准, 避免把空值固化。
     """
     old = load_thread_counts()
-    new = {}
+    new = dict(old)  # 继承既有基准: 单吧/子集刷新不抹除其他吧基准
     deltas = {}
     for f in forums:
         if not isinstance(f, dict):
