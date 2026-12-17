@@ -947,19 +947,32 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
         cached = path if os.path.exists(path) and os.path.getsize(path) > 0 else None
     else:
         info, cached = {}, None
+    # 映射丢失但本地孤立文件仍在(历史脏数据): 按 md5 文件名探测并补回映射, 避免头像被永久遗弃
+    if not cached and name:
+        h = hashlib.md5(name.encode("utf-8")).hexdigest()[:12]
+        for ext in ("jpg", "png", "gif", "webp"):
+            cand = os.path.join(AVATAR_DIR, "%s.%s" % (h, ext))
+            if os.path.exists(cand) and os.path.getsize(cand) > 0:
+                cached = cand
+                if not isinstance(info, dict):
+                    info = {}
+                info["file"] = os.path.basename(cand)
+                mp[name] = info
+                break
     if cached and not force and _is_default_avatar_file(cached):
         cached = None  # 旧缓存是默认占位图, 视为无效, 继续联网重新取
     if cached and not force:
         cached_url = info.get("url", "")
-        # 无 fpic 或链接一致才复用; 网络头像链接更换则继续走下载刷新。
-        if not fpic or cached_url == fpic:
+        # 无 fpic/无本地记录 url(自愈补回的孤立文件) 或基础路径一致(忽略 tbpicau 时效签名)才复用;
+        # 基础路径变更才走下载刷新
+        if not cached_url or not fpic or _avatar_url_base(cached_url) == _avatar_url_base(fpic):
             return cached
 
     url = fpic or fetch_forum_meta(sess, name).get("fpic", "")
     if not url:
         if logger:
             logger.info("[%s] 未获取到头像。", name)
-        return None
+        return cached  # 无新直链: 有旧缓存保留旧图, 无则 None
 
     old_file = info.get("file", "") if isinstance(info, dict) else ""
     try:
@@ -968,21 +981,14 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
         ext = _avatar_ext_from_bytes(body)
         if not ext:
             if logger:
-                logger.info("[%s] 头像响应非图片, 已跳过缓存。", name)
-            return None
+                logger.info("[%s] 头像响应非图片, 保留旧缓存。", name)
+            return cached
         if _is_default_avatar_bytes(body):
-            # 默认占位图: 不落盘不写缓存, 清理旧残留文件与映射记录, 视为无头像
-            if old_file:
-                old_path = os.path.join(AVATAR_DIR, old_file)
-                try:
-                    if os.path.exists(old_path):
-                        os.remove(old_path)
-                except OSError:
-                    pass
-            if name in mp:
-                del mp[name]
-                if own_mp:
-                    save_avatar_meta(mp)
+            # 新图是默认占位图: 已有旧缓存则保留旧图不删; 无旧缓存才视为无头像
+            if cached:
+                if logger:
+                    logger.info("[%s] 新头像为默认占位图, 保留旧缓存。", name)
+                return cached
             if logger:
                 logger.info("[%s] 头像为默认占位图, 已跳过缓存。", name)
             return None
@@ -1009,8 +1015,8 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
         return path
     except Exception as e:
         if logger:
-            logger.info("[%s] 头像下载失败: %s", name, e)
-        return None
+            logger.info("[%s] 头像下载失败: %s, 保留旧缓存。", name, e)
+        return cached
 
 
 # ---------- 云端只读索引: 拉取公开元信息并为本地缺失项补缺 ----------
@@ -1049,6 +1055,21 @@ def _resolve_cloud_avatar_url(value: str) -> str:
     if value.startswith("/"):
         value = value.lstrip("/")
     return CLOUD_REPO_RAW_BASE + value
+
+
+def _avatar_url_base(url: str) -> str:
+    """头像 URL 归一化: 去掉查询串(含 tbpicau 时效签名), 仅留 scheme/host/path 做一致性比对。
+
+    百度头像直链尾部 `tbpicau` 参数是带时间戳的 CDN 签名, 每次拉取都不同; 若按完整
+    字符串比对会误判为换了头像, 导致本地永久缓存被弃用、转而重下可能已失效的旧直链。
+    """
+    if not url:
+        return ""
+    try:
+        pr = urllib.parse.urlparse(str(url))
+        return urllib.parse.urlunparse((pr.scheme, pr.netloc, pr.path, "", "", ""))
+    except Exception:
+        return str(url or "")
 
 
 # 记录最近一次云端索引拉取失败的原因(供界面/日志回显), 成功后清空。
@@ -1275,15 +1296,23 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
     if avatar_tasks:
         workers = min(4, len(avatar_tasks))
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            futures = {ex.submit(_fetch_cloud_avatar_file, n, u, logger): (n, f)
+            futures = {ex.submit(_fetch_cloud_avatar_file, n, u, logger): (n, u, f)
                        for n, u, f in avatar_tasks}
             for fut in futures:
-                name, f = futures[fut]
+                name, avatar_url, f = futures[fut]
                 res = fut.result()
                 if not res:
                     continue
                 path, entry = res
                 avatar_mp[name] = entry
+                # 头像直链同步写入永久元信息缓存, 与本地头像文件一并持久化,
+                # 避免下次获取信息时因 fpic 缺失/时效串不一致而重下失效直链
+                cached = meta_mp.setdefault(name, {})
+                if avatar_url:
+                    cached["fpic"] = avatar_url
+                cached.setdefault("threads", "")
+                cached["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                meta_mp[name] = cached
                 f["avatar"] = path
                 stats["avatar"].append(name)
 
