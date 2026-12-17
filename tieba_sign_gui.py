@@ -124,6 +124,9 @@ TRANS = {
         "menu_new_top": "新帖置顶",
         "menu_new_reset": "恢复顺序",
         "menu_new_threads": "查看新帖子",
+        "menu_new_threads_one": "查看当前吧新帖子",
+        "thread_cancel_op": "取消操作",
+        "thread_fetching_one": "正在获取当前吧新帖子中……",
         "avatar_refresh": "重新获取头像",
         "avatar_refresh_ok": "[%s] 头像已重新获取。",
         "avatar_refresh_fail": "[%s] 云端索引未取到头像。",
@@ -364,6 +367,9 @@ TRANS = {
         "menu_new_top": "Top new-post forums",
         "menu_new_reset": "Restore order",
         "menu_new_threads": "View new posts",
+        "menu_new_threads_one": "New posts in this forum",
+        "thread_cancel_op": "Cancel",
+        "thread_fetching_one": "Fetching new posts for this forum...",
         "avatar_refresh": "Re-fetch avatar",
         "avatar_refresh_ok": "[%s] Avatar re-fetched.",
         "avatar_refresh_fail": "[%s] Avatar not found in cloud index.",
@@ -872,7 +878,7 @@ class ForumRow(QFrame):
         if obj is getattr(self, "name_label", None) and event.type() == QEvent.ContextMenu:
             self.context_requested.emit(self, event.globalPos())
             return True
-        # 头像区域右键: 弹出头像菜单(重新获取 / 去吧里逛逛 / 查看新帖子)。
+        # 头像区域右键: 弹出头像菜单(重新获取 / 去吧里逛逛 / 查看当前吧新帖子)。
         if obj is self.avatar_label and event.type() == QEvent.ContextMenu:
             self.avatar_requested.emit(self, event.globalPos())
             return True
@@ -977,6 +983,14 @@ class ForumRow(QFrame):
                              _tr(self.lang, "badge_done" if self._done else "badge_undone")))
         lines.append(self._thread_hint_text())
         self.name_label.setToolTip("\n".join(lines))
+
+    def update_threads(self, threads, delta):
+        """单吧刷新后就地更新帖数/差额角标与提示, 不重绘整表。"""
+        self.threads = threads
+        self.thread_delta = delta
+        self._refresh_desc()
+        self._refresh_thread_badge()
+        self._refresh_name_tooltip()
 
     def set_done_hint(self, done: bool):
         self._done = done
@@ -1630,6 +1644,7 @@ class MainWindow(QMainWindow):
         self.update_dl_worker = None
         self.cloud_worker = None
         self.thread_worker = None
+        self._thread_target = None  # 本次新帖运算的单吧名; None 表示全量
         self._forums = []
         self._has_success = False   # 本次会话是否有成功签到
         self._quit_clicks = 0       # 未完成时退出按钮点击计数(三击退出)
@@ -1898,6 +1913,14 @@ class MainWindow(QMainWindow):
                 return i
         return -1
 
+    def _find_row(self, name: str):
+        """按吧名找列表行控件; 未找到返回 None。"""
+        for i in range(self.lw.count()):
+            item = self.lw.item(i)
+            if item.data(Qt.UserRole) == name:
+                return self.lw.itemWidget(item)
+        return None
+
     def _show_row_menu(self, row, pos):
         """名字区域右键: 弹出上移/下移/置顶/置底排序菜单。"""
         idx = self._row_index(row)
@@ -1967,21 +1990,21 @@ class MainWindow(QMainWindow):
             self.log_view.clear()
 
     def _show_avatar_menu(self, row, pos):
-        """头像区域右键: 云端重新获取头像、去吧里逛逛、查看新帖子。"""
+        """头像区域右键: 云端重新获取头像、去吧里逛逛、查看当前吧新帖子(仅本吧)。"""
         if self._row_index(row) < 0:
             return
         menu = QMenu(self)
         act_refresh = menu.addAction(self.t("avatar_refresh"))
         menu.addSeparator()
         act_browse = menu.addAction(self.t("menu_browse"))
-        act_new = menu.addAction(self.t("menu_new_threads"))
+        act_new = menu.addAction(self.t("menu_new_threads_one"))
         chosen = menu.exec(pos)
         if chosen is act_refresh:
             self._refresh_avatar(row)
         elif chosen is act_browse:
             self._open_forum(row)
         elif chosen is act_new:
-            self._refresh_thread_counts()
+            self._refresh_thread_counts(target_name=row.name)
 
     def _refresh_avatar(self, row):
         """从 GitHub 云端索引取头像直链下载(仅头像, 不含其他信息); 取不到仅记录失败。"""
@@ -2992,8 +3015,16 @@ class MainWindow(QMainWindow):
                                     self.t("join_sep").join(new_threads)),
                              count_color="#ffb74d", link_names=link_names)
 
-    def _refresh_thread_counts(self):
-        """后台拉取全量帖数并刷新新帖差额; 运行中再点则请求取消; 列表正在刷新则不重复派发。"""
+    def _set_thread_btn_busy(self, busy: bool):
+        """新帖运算进行中按钮切「取消操作」, 结束/取消/失败后恢复原名。"""
+        self.btn_new_threads.setText(
+            self.t("thread_cancel_op") if busy else self.t("menu_new_threads"))
+
+    def _refresh_thread_counts(self, target_name=None):
+        """后台拉取帖数并刷新新帖差额; 运行中再点则请求取消; 列表刷新中不重复派发。
+
+        target_name 非空: 仅对该单吧做新帖运算(头像右键菜单); None: 全量吧(底部按钮)。
+        """
         if self.thread_worker and self.thread_worker.isRunning():
             self.thread_worker.request_stop()
             return
@@ -3001,6 +3032,16 @@ class MainWindow(QMainWindow):
             return
         if not self._forums:
             return
+        if target_name:
+            target = next((f for f in self._forums
+                           if isinstance(f, dict) and f.get("name") == target_name), None)
+            if target is None:
+                return
+            targets = [target]
+            self._thread_target = target_name
+        else:
+            targets = self._forums
+            self._thread_target = None
         sess = self.sess
         if sess is None and self.cfg:
             try:
@@ -3009,25 +3050,37 @@ class MainWindow(QMainWindow):
                 sess = None
         if sess is None:
             return
-        self.thread_worker = ThreadCountWorker(self._forums, sess, lang=self.lang)
+        self.thread_worker = ThreadCountWorker(targets, sess, lang=self.lang)
         self.thread_worker.done.connect(self._on_thread_counts_done)
-        self.thread_worker.failed.connect(lambda m: self._append_log(m, "error"))
+        self.thread_worker.failed.connect(self._on_thread_counts_failed)
         self.thread_worker.cancelled.connect(self._on_thread_counts_cancelled)
+        self._set_thread_btn_busy(True)
         self._append_log(SEP_LINE, "white")
-        self._append_log(self.t("thread_fetching"), "white")
+        self._append_log(self.t("thread_fetching_one" if target_name else "thread_fetching"),
+                         "white")
         self.thread_worker.start()
 
     def _on_thread_counts_cancelled(self):
-        """新帖获取已取消: 提示并放弃本次差额刷新; 按钮文案/样式保持不变。"""
+        """新帖获取已取消: 提示并放弃本次差额刷新; 恢复按钮原名。"""
+        self._set_thread_btn_busy(False)
+        self._thread_target = None
         self.lbl_status.setText(self.t("threads_cancelled"))
         self._append_log(self.t("threads_cancelled"), "warn")
+
+    def _on_thread_counts_failed(self, msg):
+        """新帖运算异常: 恢复按钮原名并记录错误, 不刷新差额。"""
+        self._set_thread_btn_busy(False)
+        self._thread_target = None
+        self._append_log(msg, "error")
 
     def _on_thread_counts_done(self, forums):
         deltas = main.update_thread_counts(forums)
         for f in forums:
             if isinstance(f, dict):
                 f["thread_delta"] = deltas.get(f.get("name"))
-        self._populate(forums)
+        single = bool(self._thread_target)
+        if not single:
+            self._populate(forums)
         # 分隔线与"获取中"提示已在派发线程时输出, 此处直接出结果
         new_threads = []
         link_names = set()
@@ -3037,12 +3090,21 @@ class MainWindow(QMainWindow):
                 if isinstance(d, (int, float)) and d > 0:
                     new_threads.append("%s +%d" % (f.get("name"), d))
                     link_names.add(f.get("name"))
+        if single:
+            # 单吧: 就地更新该行角标/提示, 不重绘整表
+            name = self._thread_target
+            row = self._find_row(name)
+            if row is not None:
+                f = next((x for x in forums if isinstance(x, dict) and x.get("name") == name), None)
+                row.update_threads(f.get("threads", ""), f.get("thread_delta"))
         if new_threads:
             self._append_log(self.t("log_new_threads",
                                     self.t("join_sep").join(new_threads)),
                              count_color="#ffb74d", link_names=link_names)
         else:
             self._append_log(self.t("thread_none"), "green")
+        self._set_thread_btn_busy(False)
+        self._thread_target = None
 
     def _on_fetch_failed(self, msg):
         self._reset_refresh_button()
