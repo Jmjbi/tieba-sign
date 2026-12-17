@@ -2585,6 +2585,7 @@ class MainWindow(QMainWindow):
         btn_add = QPushButton(self.t("add"))
         btn_reimport = QPushButton(self.t("reimport"))
         btn_del = QPushButton(self.t("del"))
+        rowbtns.addStretch(1)
         rowbtns.addWidget(btn_add)
         rowbtns.addWidget(btn_reimport)
         rowbtns.addWidget(btn_del)
@@ -2594,16 +2595,13 @@ class MainWindow(QMainWindow):
         rowmove = QHBoxLayout()
         btn_up = QPushButton(self.t("menu_up"))
         btn_down = QPushButton(self.t("menu_down"))
+        btn_close = QPushButton(self.t("close"))
+        rowmove.addStretch(1)
         rowmove.addWidget(btn_up)
         rowmove.addWidget(btn_down)
+        rowmove.addWidget(btn_close)
         rowmove.addStretch(1)
         lay.addLayout(rowmove)
-
-        rowclose = QHBoxLayout()
-        btn_close = QPushButton(self.t("close"))
-        rowclose.addStretch(1)
-        rowclose.addWidget(btn_close)
-        lay.addLayout(rowclose)
 
         def _display_name(a):
             # 与切换账户下拉一致: 名称（6位标识码）
