@@ -812,6 +812,13 @@ class ForumRow(QFrame):
             " background: #ffb74d; color: #3d2700; }")
         self.badge_thread.hide()
 
+        # 隐藏标识: 叠加在头像左下角的蓝色圆点, 跟随持久隐藏态(与 Alt+Q 临时显隐无关)
+        self.badge_hidden = QLabel(self.avatar_label)
+        self.badge_hidden.setFixedSize(10, 10)
+        self.badge_hidden.setStyleSheet(
+            "QLabel { border-radius: 5px; background: #2f7bff; }")
+        self.badge_hidden.hide()
+
         lay.addWidget(_vline())
 
         # 名字 / 描述板块: 水平 splitter, 可拖拽分隔条调整两栏宽度, 初始统一比例 1:2
@@ -999,6 +1006,15 @@ class ForumRow(QFrame):
         if self.thread_delta > 0:
             return _tr(self.lang, "thread_delta", self.thread_delta)
         return _tr(self.lang, "thread_none")
+
+    def set_hidden_mark(self, hidden: bool):
+        """左下角蓝色圆点标识: 跟随持久隐藏态; Alt+Q 仅临时显示, 不改变该标识。"""
+        if hidden:
+            self.badge_hidden.move(1, self.avatar_label.height() - self.badge_hidden.height() - 1)
+            self.badge_hidden.show()
+            self.badge_hidden.raise_()
+        else:
+            self.badge_hidden.hide()
 
     def _refresh_thread_badge(self):
         """头像右上角常驻 +N 角标; 无基准或无新增时隐藏。"""
@@ -1939,6 +1955,7 @@ class MainWindow(QMainWindow):
             item.setData(Qt.UserRole, name)
             self.lw.addItem(item)
             self.lw.setItemWidget(item, row)
+            row.set_hidden_mark(name in self._hidden)
             row.alt_selected.connect(self._on_alt_select)
             row.context_requested.connect(self._show_row_menu)
             row.avatar_requested.connect(self._show_avatar_menu)
