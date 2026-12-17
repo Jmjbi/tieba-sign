@@ -911,9 +911,8 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
         cached = None  # 旧缓存是默认占位图, 视为无效, 继续联网重新取
     if cached and not force:
         cached_url = info.get("url", "")
-        # local: 用户本地上传, 不被网络 fpic 覆盖; 无 fpic 或链接一致才复用,
-        # 网络头像链接更换则继续走下载刷新。
-        if cached_url == "local" or not fpic or cached_url == fpic:
+        # 无 fpic 或链接一致才复用; 网络头像链接更换则继续走下载刷新。
+        if not fpic or cached_url == fpic:
             return cached
 
     url = fpic or fetch_forum_meta(sess, name).get("fpic", "")
@@ -971,28 +970,6 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
     except Exception as e:
         if logger:
             logger.info("[%s] 头像下载失败: %s", name, e)
-        return None
-
-
-def save_local_avatar(name: str, body: bytes):
-    """把用户本地选中的图片落盘到头像永久缓存并写 meta; 成功返回路径, 否则 None。"""
-    if not body:
-        return None
-    ext = _avatar_ext_from_bytes(body) or "jpg"
-    try:
-        os.makedirs(AVATAR_DIR, exist_ok=True)
-        path = _avatar_file(name, ext)
-        with open(path, "wb") as f:
-            f.write(body)
-        meta = load_avatar_meta()
-        meta[name] = {
-            "file": os.path.basename(path),
-            "url": "local",
-            "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        save_avatar_meta(meta)
-        return path
-    except Exception:
         return None
 
 
