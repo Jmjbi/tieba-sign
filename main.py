@@ -391,6 +391,7 @@ CATEGORY_ZH_EN = {
     "器材摄影": "Camera Gear", "航空航天": "Aerospace",
     "日本动漫": "Japanese Anime", "国产动漫": "Chinese Animation",
     "动漫角色": "Anime Characters", "动漫同人": "Anime Doujin",
+    "Cosplay": "Cosplay", "欧美动漫": "Western Animation",
     "娱乐明星": "Celebrities", "明星": "Celebrities", "综艺": "Variety Shows",
     "娱乐明星话题": "Celebrity Topics", "网络红人": "Internet Influencers",
     "影视综": "Film & TV Variety", "电视剧": "TV Series", "电影": "Movies",
@@ -810,11 +811,13 @@ def _fetch_thread_num(sess: requests.Session, name: str):
     return None
 
 
-def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) -> dict:
+def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
+                     fetch_threads: bool = True) -> dict:
     """取头像直链/描述/帖子数/分类; 静态信息优先本地永久缓存, 帖数每次联网取最新, 未命中再联网并回写。
 
     meta_mp: 批量场景下由调用方一次性读入的元信息缓存 dict; 传入后查/改都走该内存对象,
              不再逐吧全量读盘/回写, 由调用方在结束时统一 save_meta_cache; 不传则保持独立读写。
+    fetch_threads: 是否联网取帖子总数; False 时沿用本地缓存旧帖数, 不触发帖数联网(未签到态提速)。
     """
     own_mp = meta_mp is None
     cached = (get_cached_meta(name) if own_mp else meta_mp.get(name))
@@ -824,8 +827,10 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) ->
                   "category", "category_en"):
             cached.setdefault(k, "")
         # 帖数易变, 短 TTL 内复用上次结果, 过期才联网; 失败则保留缓存旧值
-        cached["threads"] = _thread_num_with_cache(
-            sess, name, cached.get("threads", ""))
+        # fetch_threads=False 时不联网取帖数, 直接沿用缓存旧值
+        if fetch_threads:
+            cached["threads"] = _thread_num_with_cache(
+                sess, name, cached.get("threads", ""))
         # 静态信息齐全才直接复用; 残缺条目超 TTL 后重新联网补缺, TTL 内先沿用旧值
         # 避免对永久空简介/失效头像的吧在短时间内反复打接口
         if _meta_is_complete(cached) or not _meta_stale(cached):
@@ -841,13 +846,13 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) ->
                 if x.get("fname") == name), None) or {}
     if mobile.get("avatar"):
         meta["fpic"] = mobile["avatar"]
-    if mobile.get("threads"):
+    if fetch_threads and mobile.get("threads"):
         meta["threads"] = mobile["threads"]
     if mobile.get("category"):
         meta["category"] = mobile["category"]
     if not meta["fpic"]:
         meta["fpic"] = str(sug.get("fpic") or "")
-    if not meta["threads"]:
+    if fetch_threads and not meta["threads"]:
         meta["threads"] = str(sug.get("thread_num") or "")
     if not meta["category"]:
         c1 = str(sug.get("fclass1") or "")
@@ -857,17 +862,19 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None) ->
     hit = bool(mobile or sug)
 
     # 已从移动主页取到主题帖数, 预填 TTL 内存缓存, 避免短时间内重复请求
-    if meta["threads"]:
+    if fetch_threads and meta["threads"]:
         _thread_num_cache[name] = (time.time(), meta["threads"])
 
     # 仅在确实取到有效信息时回写缓存, 避免把失败空结果固化
     if hit:
         # 合并补缺: 静态字段只补空、已有有效值保留不被覆盖; 帖数易变, 新值非空即刷新
         merged = dict(cached)
+        for k in ("fpic", "desc", "desc_en", "threads", "category", "category_en"):
+            merged.setdefault(k, "")
         for k in ("fpic", "desc", "desc_en", "category", "category_en"):
             if not str(merged.get(k) or "").strip() and str(meta.get(k) or "").strip():
                 merged[k] = meta[k]
-        if str(meta.get("threads") or "").strip():
+        if fetch_threads and str(meta.get("threads") or "").strip():
             merged["threads"] = meta["threads"]
         merged["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if own_mp:
@@ -1007,7 +1014,7 @@ def _valid_cloud_avatar_url(url: str) -> bool:
         pr = urllib.parse.urlparse(url)
     except Exception:
         return False
-    if pr.scheme != "https":
+    if pr.scheme not in ("http", "https"):
         return False
     host = (pr.hostname or "").lower()
     if host == CLOUD_MIRROR_HOST:
@@ -1147,6 +1154,27 @@ def _download_cloud_avatar(name: str, url: str, logger=None):
     mp[name] = entry
     save_avatar_meta(mp)
     return path
+
+
+def fetch_thread_num(sess: requests.Session, name: str, fallback: str = "") -> str:
+    """联网取最新主题帖总数; 失败回退 fallback 旧值, 不刷新其余元信息。"""
+    v = _fetch_thread_num(sess, name)
+    return v if v else fallback
+
+
+def cloud_avatar_url(name: str) -> str:
+    """从云端索引取该吧头像直链(仅头像, 不含描述/帖数/分类); 无索引或地址非法返回空串。"""
+    index = fetch_cloud_index()
+    if not isinstance(index, dict):
+        return ""
+    forums = index.get("forums")
+    if not isinstance(forums, dict):
+        return ""
+    entry = forums.get(name)
+    if not isinstance(entry, dict):
+        return ""
+    url = _resolve_cloud_avatar_url(str(entry.get("avatar") or entry.get("fpic") or ""))
+    return url if _valid_cloud_avatar_url(url) else ""
 
 
 def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:

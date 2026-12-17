@@ -39,7 +39,7 @@ sys.path.insert(0, BASE_DIR)
 import main  # 复用底层签到逻辑
 
 from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QModelIndex, QUrl
-from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices
+from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices, QMovie
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QListWidget, QListWidgetItem, QTextBrowser,
@@ -53,7 +53,7 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角)
-APP_VERSION = "v1.5.2"
+APP_VERSION = "v1.5.3"
 # GitHub 仓库主页(最新版本提示框提供入口)
 REPO_URL = "https://github.com/Jmjbi/tieba-sign"
 
@@ -120,6 +120,7 @@ TRANS = {
         "menu_browse": "去吧里逛逛",
         "menu_new_top": "新帖置顶",
         "menu_new_reset": "恢复顺序",
+        "menu_new_threads": "查看新帖子",
         "avatar_refresh": "重新获取头像",
         "avatar_local": "本地上传图片",
         "avatar_pick_title": "选择头像图片",
@@ -136,6 +137,7 @@ TRANS = {
         "badge_undone": "未签到",
         "thread_none": "无新帖子",
         "thread_delta": "较上次刷新 +%d 帖",
+        "thread_fetching": "正在获取各贴吧新帖子中……",
         "log_new_threads": "有新帖子：%s",
         "link_hint": "点击去逛贴吧",
         "name_suffix": "%s 吧",
@@ -229,6 +231,7 @@ TRANS = {
         "verify_err": "校验异常：%s",
         "msg_ok": "确定",
         "log_switched": "已切换到账户：%s",
+        "account_banner": "── 账户：%s ──",
         "log_uncaught": "未捕获异常：%s",
         "log_progress": "(%d/%d) 正在签到：%s",
         "log_bonus": "本次签到 %s · 已连续签到 %s",
@@ -358,6 +361,7 @@ TRANS = {
         "menu_browse": "Open forum in browser",
         "menu_new_top": "Top new-post forums",
         "menu_new_reset": "Restore order",
+        "menu_new_threads": "View new posts",
         "avatar_refresh": "Re-fetch avatar",
         "avatar_local": "Upload local image",
         "avatar_pick_title": "Choose avatar image",
@@ -374,6 +378,7 @@ TRANS = {
         "badge_undone": "Unsigned",
         "thread_none": "No new posts",
         "thread_delta": "+%d posts since last refresh",
+        "thread_fetching": "Fetching new posts for each forum...",
         "log_new_threads": "New posts: %s",
         "link_hint": "Click to open the forum",
         "name_suffix": "%s",
@@ -467,6 +472,7 @@ TRANS = {
         "verify_err": "Verification error: %s",
         "msg_ok": "OK",
         "log_switched": "Switched to account: %s",
+        "account_banner": "── Account: %s ──",
         "log_uncaught": "Uncaught error: %s",
         "log_progress": "(%d/%d) Signing: %s",
         "log_bonus": "+%s signed · %s-day streak",
@@ -757,6 +763,7 @@ class ForumRow(QFrame):
         self.thread_delta = thread_delta
         self._done = None
         self._editing = False
+        self._movie = None
 
         self.setStyleSheet(
             "ForumRow { border: 1px solid #4a4f5a; border-radius: 6px; background: #262a33; }"
@@ -918,14 +925,33 @@ class ForumRow(QFrame):
             self._commit_desc()
 
     # ---------- 头像与状态 ----------
+    def _stop_movie(self):
+        """停掉并解绑当前头像动图, 释放旧 QMovie。"""
+        if self._movie is not None:
+            self._movie.stop()
+            self.avatar_label.setMovie(None)
+            self._movie = None
+
     def set_avatar(self, path: str):
         # path 为本地缓存头像文件路径; 缺失/损坏时回退首字占位图
         self.avatar_path = path or ""
-        pm = QPixmap()
-        if path and os.path.exists(path) and pm.load(path):
-            self.avatar_label.setPixmap(pm)
-        else:
-            self.avatar_label.setPixmap(_placeholder_pixmap(self.name))
+        self._stop_movie()
+        if path and os.path.exists(path):
+            ext = os.path.splitext(path)[1].lower()
+            if ext == ".gif":
+                movie = QMovie(path)
+                if movie.isValid():
+                    movie.setCacheMode(QMovie.CacheAll)
+                    movie.setScaledSize(QSize(40, 40))
+                    self.avatar_label.setMovie(movie)
+                    movie.start()
+                    self._movie = movie
+                    return
+            pm = QPixmap()
+            if pm.load(path):
+                self.avatar_label.setPixmap(pm)
+                return
+        self.avatar_label.setPixmap(_placeholder_pixmap(self.name))
 
     def _thread_hint_text(self) -> str:
         if self.thread_delta is None:
@@ -1072,8 +1098,11 @@ class FetchWorker(_LangWorker):
             missing_info = []
             done_cache = main.load_cache()
             for f in forums:
+                # 逐吧口径: 今日已签的吧才联网取帖数; 未签吧沿用本地旧缓存, 不触发帖数联网
+                signed = main.is_done_today(done_cache, f["name"])
                 # 元信息/头像均为永久缓存: 命中本地缓存直接复用, 未命中才联网补取
-                meta = main.fetch_forum_meta(sess, f["name"], meta_mp=meta_mp)
+                meta = main.fetch_forum_meta(
+                    sess, f["name"], meta_mp=meta_mp, fetch_threads=signed)
                 meta["name"] = f["name"]
                 main.localize_meta(meta, self.lang, tcache=tcache)
                 f["desc"] = meta.get("desc", "")
@@ -1138,13 +1167,14 @@ class SignWorker(QThread):
     progress = Signal(str)
     finished_run = Signal(dict, list, bool, list)
 
-    def __init__(self, cfg, sess, tbs, targets, lang="zh", parent=None):
+    def __init__(self, cfg, sess, tbs, targets, lang="zh", account_label="", parent=None):
         super().__init__(parent)
         self.cfg = cfg
         self.sess = sess
         self.tbs = tbs
         self.targets = targets
         self.lang = lang
+        self.account_label = str(account_label or "")
         # 文件日志: 逐条耗时与端到端总耗时落盘, 便于复盘签到速度曲线
         self.file_log, self.log_path = main.make_file_logger("sign")
         self.run_t0 = time.perf_counter()
@@ -1200,8 +1230,12 @@ class SignWorker(QThread):
         risk_state = {"hit": False}
         stub = _LogStub(lambda m: self.log.emit(m))
         total = len(self.targets)
+        # 轮签账户横幅: 本轮签到归属的账户分界, 避免多账户同吧输出混排难以区分
+        if self.account_label:
+            self.log.emit(_tr(self.lang, "account_banner", self.account_label))
         state = {"latest_map": None}  # 签后重拉整份列表缓存, 整轮惰性拉取一次复用
         lock = threading.Lock()  # C 并发档: 聚合 stats/failures/results 与惰性拉取的互斥锁
+        render_lock = threading.Lock()  # 单吧日志块保序: 同一吧的几行连续发出, 不被其他线程插入
         scheme = self.cfg.get("scheme", "B")
         workers = max(1, int(self.cfg.get("concurrency", 3)))
 
@@ -1219,9 +1253,10 @@ class SignWorker(QThread):
         def _render(idx, t, status, msg, info):
             kw = t["name"]
             self.progress.emit(_tr(self.lang, "log_progress", idx, total, kw))
-            # 签前状态行(A-1): 吧名仅在此行输出一次
-            self.log.emit("[%s] %s" % (
-                kw, self._status_parts(t.get("exp", ""), t.get("level", ""), t.get("title", ""))))
+            before = self._status_parts(t.get("exp", ""), t.get("level", ""), t.get("title", ""))
+            # 先在锁外算好本行各段文本(含签后惰性重拉), 持锁只做连续 emit:
+            # 单吧的几行作为整块发出不被其他线程拆开; 拉取阻塞不持有日志锁。
+            lines = ["[%s] %s" % (kw, before)]
 
             if status == "success":
                 bonus = str(info.get("sign_bonus_point", "") or "").strip()
@@ -1246,19 +1281,22 @@ class SignWorker(QThread):
                 new_exp = row_exp if self._exp_gt(row_exp, est_exp) else est_exp
                 new_lv = str(row.get("level", "") or "").strip() or old_lv
                 new_title = str(row.get("title", "") or "").strip() or old_title
-                # 签后状态行(A-2): 与签前(A-1)同一格式
-                self.log.emit(self._status_parts(new_exp, new_lv, new_title))
+                after = self._status_parts(new_exp, new_lv, new_title)
 
                 cont = str(info.get("cont_sign_num", "") or "").strip()
                 bonus_txt = "+%s" % bonus if bonus else "-"
                 cont_txt = _tr(self.lang, "cont_day", cont) if cont else "-"
-                self.log.emit(_tr(self.lang, "log_bonus", bonus_txt, cont_txt))
+                lines.append("[%s] %s" % (kw, after))
+                lines.append("[%s] %s" % (kw, _tr(self.lang, "log_bonus", bonus_txt, cont_txt)))
 
             elif status == "signed":
-                self.log.emit(_tr(self.lang, "log_already",
-                              self._status_parts(t.get("exp", ""), t.get("level", ""), t.get("title", ""))))
+                lines.append("[%s] %s" % (kw, _tr(self.lang, "log_already", before)))
             else:
-                self.log.emit("-> %s" % self._loc_msg(msg))
+                lines.append("[%s] -> %s" % (kw, self._loc_msg(msg)))
+
+            with render_lock:
+                # 整块一次投递: 单吧三行合并为一条多行消息, 减少跨线程槽往返与界面重绘次数
+                self.log.emit("\n".join(lines))
 
         def _sign_one(idx, t):
             # 派发前置: 已手动停止或风控命中则不再发起签到
@@ -1522,6 +1560,32 @@ class CloudMetaWorker(QThread):
             self.failed.emit(_tr(self.lang, "cloud_error", str(e)))
 
 
+class ThreadCountWorker(_LangWorker):
+    """后台逐吧联网取帖子总数并回填 threads; 不补头像/描述/分类。"""
+
+    done = Signal(list)
+    failed = Signal(str)
+
+    def __init__(self, forums, sess, lang="zh", parent=None):
+        super().__init__(lang, parent)
+        self.forums = forums
+        self.sess = sess
+
+    def run(self):
+        try:
+            for f in self.forums:
+                if not isinstance(f, dict):
+                    continue
+                name = f.get("name")
+                if not name:
+                    continue
+                old = str(f.get("threads") or "")
+                f["threads"] = main.fetch_thread_num(self.sess, name, old)
+            self.done.emit(self.forums)
+        except Exception as e:
+            self.failed.emit(_tr(self.lang, "cloud_error", str(e)))
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1537,15 +1601,18 @@ class MainWindow(QMainWindow):
         self.cache = main.load_cache()
         self.fetch_worker = None
         self.sign_worker = None
+        self._sign_busy = False   # 签到派发中标志: 拦截 on_start 重入窗口(worker 尚未 start 前)
         self.update_worker = None
         self.update_dl_worker = None
         self.cloud_worker = None
+        self.thread_worker = None
         self._forums = []
         self._has_success = False   # 本次会话是否有成功签到
         self._quit_clicks = 0       # 未完成时退出按钮点击计数(三击退出)
         self._auto_run = False      # 本次是否由自动签到触发(结束后弹倒计时退出框)
         self._auto_attempted = set()  # 本次自动轮签流程已尝试切换过的账户 id, 防止失败账户反复死循环
         self._forum_names = set()    # 当前列表吧名, 用于日志中把吧名标白
+        self._forum_names_sorted = []  # 按长度降序排序的吧名缓存, 避免每行日志重复排序
         # 全选/全不选逻辑态覆盖: None=各行以控件实际状态为准; True/False=逻辑上整体选中/未选,
         # 可视区外的勾选框暂不刷新视觉, 滚动进入视野时再补绘, 以此缓解批量绘制压力。
         self._select_all_override = None
@@ -1730,6 +1797,7 @@ class MainWindow(QMainWindow):
             name = f["name"] if isinstance(f, dict) else f
             by_name[name] = f if isinstance(f, dict) else {"name": name}
             self._forum_names.add(name)
+        self._forum_names_sorted = sorted(self._forum_names, key=len, reverse=True)
         order = main.load_order()
         order_index = {n: i for i, n in enumerate(order)}
         if not self.cache:
@@ -1875,6 +1943,7 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         act_refresh = menu.addAction(self.t("avatar_refresh"))
         act_local = menu.addAction(self.t("avatar_local"))
+        act_new = menu.addAction(self.t("menu_new_threads"))
         menu.addSeparator()
         act_browse = menu.addAction(self.t("menu_browse"))
         chosen = menu.exec(pos)
@@ -1882,20 +1951,31 @@ class MainWindow(QMainWindow):
             self._refresh_avatar(row)
         elif chosen is act_local:
             self._pick_local_avatar(row)
+        elif chosen is act_new:
+            self._refresh_thread_counts()
         elif chosen is act_browse:
             self._open_forum(row)
 
     def _refresh_avatar(self, row):
-        """优先联网按 fpic 强制重下头像; 取不到/失败则回退本地选图。"""
-        sess = self.sess
-        if sess is None and self.cfg:
-            try:
-                sess = main.build_session(self.cfg)
-            except Exception:
-                sess = None
+        """从 GitHub 云端索引取头像直链下载(仅头像, 不含其他信息); 取不到/失败回退本地选图。"""
+        url = main.cloud_avatar_url(row.name)
         path = None
-        if sess is not None:
-            path = main.ensure_avatar(sess, row.name, force=True)
+        if url:
+            res = main._fetch_cloud_avatar_file(row.name, url)
+            if res:
+                path, entry = res
+                mp = main.load_avatar_meta()
+                old = mp.get(row.name)
+                old_file = old.get("file", "") if isinstance(old, dict) else ""
+                if old_file and old_file != entry["file"]:
+                    old_path = os.path.join(main.AVATAR_DIR, old_file)
+                    try:
+                        if os.path.exists(old_path):
+                            os.remove(old_path)
+                    except OSError:
+                        pass
+                mp[row.name] = entry
+                main.save_avatar_meta(mp)
         if path:
             row.set_avatar(path)
             row.avatar_path = path
@@ -2090,7 +2170,7 @@ class MainWindow(QMainWindow):
     def _render_log_html(self, text: str, count_color: str = "#ffffff", link_names=None) -> str:
         """日志行 HTML: 正文白; 吧名按签到状态(已签绿/未签橙); 经验段整体白;
         Lv 等级与称号同等级色; 其余数字用 count_color。link_names 内的吧名输出为可点击链接。"""
-        names = sorted((n for n in self._forum_names if n), key=len, reverse=True)
+        names = self._forum_names_sorted or []
         stash = []
 
         def keep(frag: str) -> str:
@@ -2168,7 +2248,10 @@ class MainWindow(QMainWindow):
             cursor.insertText(text + "\n", fmt)
         else:
             # normal / warn 均走富文本: 正文白色, 吧名/等级/经验/数字分段上色
-            cursor.insertHtml(self._render_log_html(text, count_color, link_names) + "<br>")
+            # 单吧多行块一次插入: 逐行染色后用 <br> 拼接, 减少槽调用与 cursor/insertHtml 次数
+            segs = text.split("\n")
+            parts = [self._render_log_html(seg, count_color, link_names) for seg in segs]
+            cursor.insertHtml("<br>".join(parts) + "<br>")
         self.log_view.setTextCursor(cursor)
         self.log_view.ensureCursorVisible()
 
@@ -2794,7 +2877,7 @@ class MainWindow(QMainWindow):
         支持 stop() 的 Worker 先请求停止; 再以 3 秒超时 join, 超时不再阻塞退出。
         """
         workers = (self.sign_worker, self.fetch_worker, self.update_worker,
-                   self.update_dl_worker, self.cloud_worker)
+                   self.update_dl_worker, self.cloud_worker, self.thread_worker)
         for w in workers:
             if w and w.isRunning():
                 stop = getattr(w, "stop", None)
@@ -2875,6 +2958,51 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("log_new_threads",
                                     self.t("join_sep").join(new_threads)),
                              count_color="#ffb74d", link_names=link_names)
+
+    def _refresh_thread_counts(self):
+        """后台拉取全量帖数并刷新新帖差额; 已有在跑或列表正在刷新则不重复派发。"""
+        if self.thread_worker and self.thread_worker.isRunning():
+            return
+        if self.fetch_worker and self.fetch_worker.isRunning():
+            return
+        if not self._forums:
+            return
+        sess = self.sess
+        if sess is None and self.cfg:
+            try:
+                sess = main.build_session(self.cfg)
+            except Exception:
+                sess = None
+        if sess is None:
+            return
+        self.thread_worker = ThreadCountWorker(self._forums, sess, lang=self.lang)
+        self.thread_worker.done.connect(self._on_thread_counts_done)
+        self.thread_worker.failed.connect(lambda m: self._append_log(m, "error"))
+        self._append_log(SEP_LINE, "white")
+        self._append_log(self.t("thread_fetching"), "white")
+        self.thread_worker.start()
+
+    def _on_thread_counts_done(self, forums):
+        deltas = main.update_thread_counts(forums)
+        for f in forums:
+            if isinstance(f, dict):
+                f["thread_delta"] = deltas.get(f.get("name"))
+        self._populate(forums)
+        # 分隔线与"获取中"提示已在派发线程时输出, 此处直接出结果
+        new_threads = []
+        link_names = set()
+        for f in forums:
+            if isinstance(f, dict):
+                d = f.get("thread_delta")
+                if isinstance(d, (int, float)) and d > 0:
+                    new_threads.append("%s +%d" % (f.get("name"), d))
+                    link_names.add(f.get("name"))
+        if new_threads:
+            self._append_log(self.t("log_new_threads",
+                                    self.t("join_sep").join(new_threads)),
+                             count_color="#ffb74d", link_names=link_names)
+        else:
+            self._append_log(self.t("thread_none"), "green")
 
     def _on_fetch_failed(self, msg):
         self.btn_refresh.setEnabled(True)
@@ -3067,6 +3195,9 @@ class MainWindow(QMainWindow):
             self.sign_worker.stop()
             self._append_log(self.t("log_stopped"), "warn")
             return
+        # 重入窗口拦截: 已派发但 worker 尚未 start / 校验进行中, 不再重复进入
+        if self._sign_busy:
+            return
 
         # 自动流程判定: 本次由自动触发, 或当前自动签到开关开启, 都按自动轮签流程走,
         # 使「手动点签到但开关开着」的情况结束后也能自动切换到下一未签账户。
@@ -3137,10 +3268,13 @@ class MainWindow(QMainWindow):
                     self._show_message(self.t("tip"), self.t("manual_verify_err", e), QMessageBox.Warning)
                 return
 
+        self._sign_busy = True
         self._set_busy(True)
         self._set_signing_ui(True)
         self._append_log(self.t("log_start", len(todo)), count_color="#ffb74d")
-        self.sign_worker = SignWorker(self.cfg, self.sess, self.tbs, todo, lang=self.lang)
+        self.sign_worker = SignWorker(
+            self.cfg, self.sess, self.tbs, todo, lang=self.lang,
+            account_label=self.cfg.get("account_label", ""))
         self.sign_worker.log.connect(self._append_log)
         self.sign_worker.progress.connect(lambda p: self.lbl_status.setText(p))
         self.sign_worker.finished_run.connect(self._on_sign_done)
@@ -3165,6 +3299,7 @@ class MainWindow(QMainWindow):
         return '<span style="color:%s">%d</span>' % (color, n)
 
     def _on_sign_done(self, stats, failures, risk, results):
+        self._sign_busy = False
         self._set_busy(False)
         self._set_signing_ui(False)
         # 本次有成功签到, 或所选吧今日均已签到 -> 退出按钮解锁为白色, 单击即可退出
@@ -3207,6 +3342,9 @@ class MainWindow(QMainWindow):
             self._auto_run = False
             self._auto_route_after_sign(summary)
             return
+
+        # 手动签到完成: 后台统一拉取全量帖数并刷新新帖差额, 不阻塞结束框
+        self._refresh_thread_counts()
 
         box = QMessageBox(self)
         box.setWindowTitle(self.t("sign_stopped_title" if stopped else "sign_done_title"))
