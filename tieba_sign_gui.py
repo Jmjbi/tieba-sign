@@ -2585,19 +2585,25 @@ class MainWindow(QMainWindow):
         btn_add = QPushButton(self.t("add"))
         btn_reimport = QPushButton(self.t("reimport"))
         btn_del = QPushButton(self.t("del"))
-        btn_up = QPushButton(self.t("menu_up"))
-        btn_down = QPushButton(self.t("menu_down"))
         rowbtns.addWidget(btn_add)
         rowbtns.addWidget(btn_reimport)
         rowbtns.addWidget(btn_del)
         rowbtns.addStretch(1)
-        rowbtns.addWidget(btn_up)
-        rowbtns.addWidget(btn_down)
         lay.addLayout(rowbtns)
 
-        btns = QDialogButtonBox(QDialogButtonBox.Close)
-        btns.button(QDialogButtonBox.Close).setText(self.t("close"))
-        lay.addWidget(btns)
+        rowmove = QHBoxLayout()
+        btn_up = QPushButton(self.t("menu_up"))
+        btn_down = QPushButton(self.t("menu_down"))
+        rowmove.addWidget(btn_up)
+        rowmove.addWidget(btn_down)
+        rowmove.addStretch(1)
+        lay.addLayout(rowmove)
+
+        rowclose = QHBoxLayout()
+        btn_close = QPushButton(self.t("close"))
+        rowclose.addStretch(1)
+        rowclose.addWidget(btn_close)
+        lay.addLayout(rowclose)
 
         def _display_name(a):
             # 与切换账户下拉一致: 名称（6位标识码）
@@ -2770,8 +2776,7 @@ class MainWindow(QMainWindow):
         btn_add.clicked.connect(_add)
         btn_reimport.clicked.connect(_reimport)
         btn_del.clicked.connect(_del)
-        btns.rejected.connect(dlg.reject)
-        btns.accepted.connect(dlg.accept)
+        btn_close.clicked.connect(dlg.accept)
         _reload()
         dlg.exec()
 
