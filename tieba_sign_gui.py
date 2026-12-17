@@ -1753,14 +1753,27 @@ class MainWindow(QMainWindow):
         self.btn_clear = QPushButton(self.t("clear_btn"))
         self.btn_manage = QPushButton(self.t("manage"))
         self.btn_switch = QPushButton(self.t("switch"))
-        for b in (self.btn_cloud, self.btn_clear, self.btn_manage, self.btn_switch):
+        # 切换账户右侧上下箭头: 快速循环切换上/下一个账户
+        switch_row = QHBoxLayout()
+        switch_row.setSpacing(2)
+        self.btn_acc_up = QPushButton("▲")
+        self.btn_acc_down = QPushButton("▼")
+        self.btn_acc_up.setFixedWidth(26)
+        self.btn_acc_down.setFixedWidth(26)
+        self.btn_acc_up.setToolTip(self.t("menu_up"))
+        self.btn_acc_down.setToolTip(self.t("menu_down"))
+        switch_row.addWidget(self.btn_switch, 1)
+        switch_row.addWidget(self.btn_acc_up)
+        switch_row.addWidget(self.btn_acc_down)
+        for b in (self.btn_cloud, self.btn_clear, self.btn_manage, self.btn_switch,
+                  self.btn_acc_up, self.btn_acc_down):
             b.setMinimumHeight(32)
         self.btn_refresh.setMinimumHeight(56)
         grid.addWidget(self.btn_refresh, 0, 0, 2, 1)
         grid.addWidget(self.btn_cloud, 0, 1)
         grid.addWidget(self.btn_clear, 1, 1)
         grid.addWidget(self.btn_manage, 0, 2)
-        grid.addWidget(self.btn_switch, 1, 2)
+        grid.addLayout(switch_row, 1, 2)
         grid.setColumnStretch(0, 2)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
@@ -1831,6 +1844,8 @@ class MainWindow(QMainWindow):
         self.btn_help.clicked.connect(self.on_help_account)
         self.btn_manage.clicked.connect(self.on_manage_account)
         self.btn_switch.clicked.connect(self.on_switch_account)
+        self.btn_acc_up.clicked.connect(lambda: self._cycle_account(-1))
+        self.btn_acc_down.clicked.connect(lambda: self._cycle_account(1))
         self.btn_start.clicked.connect(self.on_start)
         self.btn_new_threads.clicked.connect(self._refresh_thread_counts)
         self.btn_quit.clicked.connect(self.on_quit)
@@ -2551,16 +2566,21 @@ class MainWindow(QMainWindow):
         tree.setEditTriggers(QTreeWidget.NoEditTriggers)
         tree.header().setStretchLastSection(True)
         tree.setColumnWidth(0, 90)
+        tree.setContextMenuPolicy(Qt.CustomContextMenu)
         lay.addWidget(tree, 1)
 
         rowbtns = QHBoxLayout()
         btn_add = QPushButton(self.t("add"))
         btn_reimport = QPushButton(self.t("reimport"))
         btn_del = QPushButton(self.t("del"))
+        btn_up = QPushButton(self.t("menu_up"))
+        btn_down = QPushButton(self.t("menu_down"))
         rowbtns.addWidget(btn_add)
         rowbtns.addWidget(btn_reimport)
         rowbtns.addWidget(btn_del)
         rowbtns.addStretch(1)
+        rowbtns.addWidget(btn_up)
+        rowbtns.addWidget(btn_down)
         lay.addLayout(rowbtns)
 
         btns = QDialogButtonBox(QDialogButtonBox.Close)
@@ -2584,6 +2604,63 @@ class MainWindow(QMainWindow):
                 item.setData(1, Qt.UserRole, a.get("id"))
                 tree.addTopLevelItem(item)
             btn_add.setEnabled(len(accounts) < main.MAX_ACCOUNTS)
+            _sync_move_btns()
+
+        def _selected_aid():
+            item = tree.currentItem()
+            return item.data(1, Qt.UserRole) if item else None
+
+        def _sync_move_btns():
+            item = tree.currentItem()
+            count = tree.topLevelItemCount()
+            idx = tree.indexOfTopLevelItem(item) if item else -1
+            btn_up.setEnabled(item is not None and idx > 0)
+            btn_down.setEnabled(item is not None and idx < count - 1)
+
+        def _move_selected(mode: str):
+            aid = _selected_aid()
+            if not aid:
+                return
+            main.move_account(aid, mode)
+            _reload()
+            for i in range(tree.topLevelItemCount()):
+                it = tree.topLevelItem(i)
+                if it.data(1, Qt.UserRole) == aid:
+                    tree.setCurrentItem(it)
+                    break
+
+        def _on_tree_menu(pos):
+            if tree.columnAt(pos.x()) != 0:
+                return
+            item = tree.itemAt(pos)
+            if item is None:
+                return
+            tree.setCurrentItem(item)
+            idx = tree.indexOfTopLevelItem(item)
+            count = tree.topLevelItemCount()
+            menu = QMenu(tree)
+            act_top = menu.addAction(self.t("menu_top"))
+            act_up = menu.addAction(self.t("menu_up"))
+            act_down = menu.addAction(self.t("menu_down"))
+            act_bottom = menu.addAction(self.t("menu_bottom"))
+            act_top.setEnabled(idx > 0)
+            act_up.setEnabled(idx > 0)
+            act_down.setEnabled(idx < count - 1)
+            act_bottom.setEnabled(idx < count - 1)
+            chosen = menu.exec(tree.viewport().mapToGlobal(pos))
+            if chosen is act_top:
+                _move_selected("top")
+            elif chosen is act_up:
+                _move_selected("up")
+            elif chosen is act_down:
+                _move_selected("down")
+            elif chosen is act_bottom:
+                _move_selected("bottom")
+
+        tree.currentItemChanged.connect(lambda *_: _sync_move_btns())
+        tree.customContextMenuRequested.connect(_on_tree_menu)
+        btn_up.clicked.connect(lambda: _move_selected("up"))
+        btn_down.clicked.connect(lambda: _move_selected("down"))
 
         def _begin_rename(item, _col):
             aid = item.data(1, Qt.UserRole)
@@ -2725,16 +2802,40 @@ class MainWindow(QMainWindow):
         acc = next((a for a in accounts if a.get("id") == aid), None)
         if acc is None:
             return
-        ok, msg = self._verify_credentials(acc.get("BDUSS", ""), acc.get("STOKEN", ""))
+        self._switch_to_account(acc)
+
+    def _switch_to_account(self, acc: dict) -> bool:
+        """校验并切换到指定账户; 成功后重载界面, 开启自动签到则按惯例补签一次。"""
+        aid = acc.get("id")
+        accounts, _, _ = main.load_accounts()
+        ok, msg = self._verify_credentials(
+            acc.get("BDUSS", ""), acc.get("STOKEN", ""), acc.get("cookies"))
         if not ok:
             self._show_message(self.t("tip"), msg, QMessageBox.Warning)
-            return
+            return False
         main.save_accounts(accounts, aid)
         self._auto_attempted.clear()
         self._apply_account()
         # 开启自动签到时, 切换账户并待列表获取完成后自动签到一次
         if main.get_auto_sign():
             QTimer.singleShot(1000, self._maybe_auto_sign)
+        return True
+
+    def _cycle_account(self, delta: int):
+        """箭头快速切换: 按账户列表顺序循环切到上/下一个账户。"""
+        if (self.sign_worker and self.sign_worker.isRunning()) or \
+                (self.fetch_worker and self.fetch_worker.isRunning()):
+            self.lbl_status.setText(self.t("busy_sign_or_fetch"))
+            self._append_log(self.t("busy_sign_or_fetch"), "warn")
+            return
+        accounts, current, _ = main.load_accounts()
+        if len(accounts) <= 1:
+            return
+        idx = next((i for i, a in enumerate(accounts) if a.get("id") == current), -1)
+        if idx < 0:
+            return
+        nxt = accounts[(idx + delta) % len(accounts)]
+        self._switch_to_account(nxt)
 
     def _apply_quit_style(self):
         """退出按钮样式: 未完成签到为浅色(三击退出), 有成功签到后为白色(单击退出)。"""
