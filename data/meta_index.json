@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-15 17:48:10",
+  "updated": "2026-12-17 11:11:41",
   "forums": {
     "2ch": {
       "desc": "贴吧的二频道，属于2吃货的萌翻译和有爱水",
@@ -367,8 +367,8 @@
       "desc_en": "",
       "category": "情感/个人记录",
       "category_en": "Emotional / Personal",
-      "fpic": "https://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=bf75eac27b6d55fbc5c672245d192777/fcfaaf51f3deb48f15b627c2b61f3a292cf578cb.jpg?tbpicau=2026-12-12-05_628d7431fd637a382000121e898c346d",
-      "avatar": "https://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=bf75eac27b6d55fbc5c672245d192777/fcfaaf51f3deb48f15b627c2b61f3a292cf578cb.jpg?tbpicau=2026-12-12-05_628d7431fd637a382000121e898c346d",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=bf75eac27b6d55fbc5c672245d192777/fcfaaf51f3deb48f15b627c2b61f3a292cf578cb.jpg?tbpicau=2026-12-28-05_21178ec2331674d75473be7f81c8f33b",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=bf75eac27b6d55fbc5c672245d192777/fcfaaf51f3deb48f15b627c2b61f3a292cf578cb.jpg?tbpicau=2026-12-28-05_21178ec2331674d75473be7f81c8f33b",
       "members": "2832812",
       "threads": "334973",
       "posts": "43881325",
@@ -3667,8 +3667,8 @@
       "desc_en": "",
       "category": "动漫/动漫同人",
       "category_en": "Anime / Anime Doujin",
-      "fpic": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=19623cd3fd99a9013b355f332dae7b46/a8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg?tbpicau=2026-12-16-05_14d19059de0835914770d9fee10b629e&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D3d954acabddcd100cd9cfc2342b02f2d%2Fa8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg%3Ftbpicau%3D2026-12-16-05_a1e50331350b0d4e38e4a0159df9143d",
-      "avatar": "https://tiebapic.baidu.com/forum/w%3D150%3Bq%3D70%3Bg%3D0/sign=19623cd3fd99a9013b355f332dae7b46/a8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg?tbpicau=2026-12-16-05_14d19059de0835914770d9fee10b629e&src=http%3A%2F%2Ftiebapic.baidu.com%2Fforum%2Fw%253D120%253Bh%253D120%2Fsign%3D3d954acabddcd100cd9cfc2342b02f2d%2Fa8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg%3Ftbpicau%3D2026-12-16-05_a1e50331350b0d4e38e4a0159df9143d",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=3d954acabddcd100cd9cfc2342b02f2d/a8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg?tbpicau=2026-12-28-05_91d104d036cd5854515b44e784bd603e",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=3d954acabddcd100cd9cfc2342b02f2d/a8014c086e061d950c29d7ff3ef40ad163d9ca8e.jpg?tbpicau=2026-12-28-05_91d104d036cd5854515b44e784bd603e",
       "members": "3895",
       "threads": "315",
       "posts": "16959",
@@ -6793,6 +6793,102 @@
       "threads": "1273",
       "posts": "39623",
       "forum_id": 16589961
+    },
+    "兽设": {
+      "desc": "",
+      "desc_en": "",
+      "category": "动漫/Cosplay",
+      "category_en": "Anime / Cosplay",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=3a4edca710082838680dd81688a2c13c/caef76094b36acaf33ece1446bd98d1001e99c7d.jpg?tbpicau=2026-12-28-05_a789bd36b79a3547c98cca7d094e68eb",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=3a4edca710082838680dd81688a2c13c/caef76094b36acaf33ece1446bd98d1001e99c7d.jpg?tbpicau=2026-12-28-05_a789bd36b79a3547c98cca7d094e68eb",
+      "members": "38745",
+      "threads": "20947",
+      "posts": "4567619",
+      "forum_id": 2960586
+    },
+    "蛇女": {
+      "desc": "",
+      "desc_en": "",
+      "category": "游戏/游戏角色",
+      "category_en": "Games / Game Characters",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=2b51436166a446237ecaa160a8191a33/f11f3a292df5e0fedf56b01a1a6034a85edf725a.jpg?tbpicau=2026-12-28-05_6500c718315d44b8cff6b420da98bf3d",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=2b51436166a446237ecaa160a8191a33/f11f3a292df5e0fedf56b01a1a6034a85edf725a.jpg?tbpicau=2026-12-28-05_6500c718315d44b8cff6b420da98bf3d",
+      "members": "25169",
+      "threads": "3749",
+      "posts": "121968",
+      "forum_id": 354889
+    },
+    "挠兽人脚心": {
+      "desc": "",
+      "desc_en": "",
+      "category": "动漫/动漫角色",
+      "category_en": "Anime / Anime Characters",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=c2a75a93e01ea8d38a227006a7315873/8718367adab44aeddf2e53ccf51c8701a18bfbb3.jpg?tbpicau=2026-12-28-05_688386eac5197c443de968c28fda0507",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=c2a75a93e01ea8d38a227006a7315873/8718367adab44aeddf2e53ccf51c8701a18bfbb3.jpg?tbpicau=2026-12-28-05_688386eac5197c443de968c28fda0507",
+      "members": "14187",
+      "threads": "347",
+      "posts": "33256",
+      "forum_id": 24807401
+    },
+    "动物漫画": {
+      "desc": "",
+      "desc_en": "",
+      "category": "艺术/绘画",
+      "category_en": "Art / Painting",
+      "fpic": "http://imgsrc.baidu.com/forum/pic/item/96dda144ad345982c9b93d710af431adcbef8426.jpg",
+      "avatar": "http://imgsrc.baidu.com/forum/pic/item/96dda144ad345982c9b93d710af431adcbef8426.jpg",
+      "members": "11315",
+      "threads": "11137",
+      "posts": "1052942",
+      "forum_id": 2214169
+    },
+    "rufen": {
+      "desc": "Rufen忠实粉丝的聚集地！",
+      "desc_en": "",
+      "category": "文学/文学话题",
+      "category_en": "Literature / Literature Topics",
+      "fpic": "http://imgsrc.baidu.com/forum/pic/item/a5c27d1ed21b0ef4d17352b9d6c451da80cb3eba.jpg",
+      "avatar": "http://imgsrc.baidu.com/forum/pic/item/a5c27d1ed21b0ef4d17352b9d6c451da80cb3eba.jpg",
+      "members": "737",
+      "threads": "100",
+      "posts": "4330",
+      "forum_id": 19375398
+    },
+    "福瑞控": {
+      "desc": "",
+      "desc_en": "",
+      "category": "动漫/Cosplay",
+      "category_en": "Anime / Cosplay",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=a145c64ffe24b899de3c7d3a5e3d75a8/adaf2edda3cc7cd9046dd8962e01213fb80e9139.jpg?tbpicau=2026-12-28-05_1be2afcfc5bdb4074b053b2496d99d45",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=a145c64ffe24b899de3c7d3a5e3d75a8/adaf2edda3cc7cd9046dd8962e01213fb80e9139.jpg?tbpicau=2026-12-28-05_1be2afcfc5bdb4074b053b2496d99d45",
+      "members": "1527",
+      "threads": "171",
+      "posts": "1306",
+      "forum_id": 27655124
+    },
+    "兽圈": {
+      "desc": "",
+      "desc_en": "",
+      "category": "动漫/次元文化",
+      "category_en": "Anime / ACG",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=341296ee970a19d8cb03800703c1eab6/728da9773912b31b48fc02769118367adbb4e1da.jpg?tbpicau=2026-12-28-05_c486ca1b3423723a59b30a7a08cd016c",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=341296ee970a19d8cb03800703c1eab6/728da9773912b31b48fc02769118367adbb4e1da.jpg?tbpicau=2026-12-28-05_c486ca1b3423723a59b30a7a08cd016c",
+      "members": "2680",
+      "threads": "687",
+      "posts": "7313",
+      "forum_id": 20751892
+    },
+    "小马驹绅士": {
+      "desc": "",
+      "desc_en": "",
+      "category": "动漫/欧美动漫",
+      "category_en": "Anime / Western Animation",
+      "fpic": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=56e9bd34609759ee4a5064c982c02b2b/cf1b9d16fdfaaf51adcd5886ca5494eef01f7ad9.jpg?tbpicau=2026-12-28-05_dff946eced583187088e61f85a71cbcd",
+      "avatar": "http://tiebapic.baidu.com/forum/w%3D120%3Bh%3D120/sign=56e9bd34609759ee4a5064c982c02b2b/cf1b9d16fdfaaf51adcd5886ca5494eef01f7ad9.jpg?tbpicau=2026-12-28-05_dff946eced583187088e61f85a71cbcd",
+      "members": "11934",
+      "threads": "1939",
+      "posts": "109989",
+      "forum_id": 14600091
     }
   }
 }
