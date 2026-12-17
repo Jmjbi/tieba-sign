@@ -39,13 +39,13 @@ sys.path.insert(0, BASE_DIR)
 import main  # 复用底层签到逻辑
 
 from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QModelIndex, QUrl
-from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices, QMovie, QKeySequence
+from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices, QMovie, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QListWidget, QListWidgetItem, QTextBrowser,
     QMessageBox, QGroupBox, QCheckBox, QFrame, QLineEdit,
     QDialogButtonBox, QComboBox, QDialog, QFormLayout, QSplitter,
-    QTreeWidget, QTreeWidgetItem, QStyle, QMenu, QShortcut,
+    QTreeWidget, QTreeWidgetItem, QStyle, QMenu,
 )
 
 
