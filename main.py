@@ -802,12 +802,12 @@ def _desc_is_empty_ok(desc) -> bool:
 
 
 def _meta_is_complete(meta: dict) -> bool:
-    """头像直链与简介均非空视为信息齐全; 帖数/分类可空, 不计入完整性判定。
+    """头像直链存在即视为信息齐全; 帖数/分类/简介可空, 不计入完整性判定。
 
-    简介为成功无文字哨兵 DESC_EMPTY_OK 时也算齐全(贴吧侧本就没填, 不再反复补缺)。
+    简介无论有文字/成功无文字哨兵/失败/未获取, 都不参与完整性判定(缺失名单与
+    缓存复用只看头像), 不再因简介为空反复联网补缺。
     """
-    return bool(str(meta.get("fpic") or "").strip()
-                and str(meta.get("desc") or "").strip())
+    return bool(str(meta.get("fpic") or "").strip())
 
 
 def _meta_stale(meta: dict) -> bool:

@@ -1192,11 +1192,8 @@ class FetchWorker(_LangWorker):
                         if str(f.get(_k, "")).strip():
                             entry[_k] = f.get(_k, "")
 
-                # 头像或简介任一缺失即列入待补名单; 简介"成功无文字哨兵"与用户自定义均视为非空
-                desc = str(f.get("desc", ""))
-                desc_ok = bool(desc.strip()) or main._desc_is_empty_ok(desc) \
-                    or bool(main.load_custom_desc(f["name"]))
-                if not f["avatar"] or not desc_ok:
+                # 仅头像缺失列入待补名单; 简介无论有文字/成功无文字/失败/未获取, 均不按简介缺失计入
+                if not f["avatar"]:
                     missing_info.append(f["name"])
 
             if self._stop:
@@ -2795,10 +2792,7 @@ class MainWindow(QMainWindow):
                 if not name:
                     continue
                 no_avatar = not str(f.get("avatar", "")).strip()
-                desc = f.get("desc_en") if self.lang == "en" else f.get("desc")
-                custom = main.load_custom_desc(name)
-                no_desc = not (str(custom or "").strip() or str(desc or "").strip())
-                if no_avatar or no_desc:
+                if no_avatar:
                     missing.append(name)
             if missing:
                 self._append_log(self.t("cloud_none_list",
