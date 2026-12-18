@@ -1875,8 +1875,8 @@ def set_auto_sign(flag: bool) -> None:
 
 
 def get_sound_enabled() -> bool:
-    """操作音效开关(持久化于 config.json 的 sound 字段), 缺省开启。"""
-    return bool(_read_raw().get("sound", True))
+    """操作音效开关(持久化于 config.json 的 sound 字段), 缺省关闭(音效仅源码保留, 不实装)。"""
+    return bool(_read_raw().get("sound", False))
 
 
 def set_sound_enabled(flag: bool) -> None:

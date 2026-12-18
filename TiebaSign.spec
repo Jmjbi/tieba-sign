@@ -13,8 +13,8 @@ datas = []
 binaries = []
 hiddenimports = []
 
-# 内置操作音效(点击/完成)随包打入 _internal/assets/sounds/
-datas.append(("assets/sounds", "assets/sounds"))
+# 操作音效仅作为源码保留(默认不实装): 素材不随包打入 _internal, 发布包不含音效 WAV。
+# 如需实装, 取消下一行注释即可: datas.append(("assets/sounds", "assets/sounds"))
 
 # ---- 未使用的 Python 模块: 阻止被静态分析拉入打包 ----
 # 注意: QtQuick/QtQml/QtQuickWidgets/QtPositioning/QtPrintSupport/QtOpenGL 虽界面未直接调用,
