@@ -2099,17 +2099,25 @@ class MainWindow(QMainWindow):
         if self._row_index(row) < 0:
             return
         menu = QMenu(self)
+        hidden = row.name in self._hidden
+        # T-1 头像 / 内容操作区: T-1-1 本地上传头像, T-1-2 重新获取头像,
+        # (条件)返回默认头像, T-1-3 查看当前吧新帖子
         act_upload = menu.addAction(self.t("avatar_upload"))
         act_refresh = menu.addAction(self.t("avatar_refresh"))
         # 仅有本地自定义头像时才出现「返回默认头像」
         act_reset = None
         if main.load_custom_avatar(row.name):
             act_reset = menu.addAction(self.t("avatar_reset"))
-        menu.addSeparator()
-        act_browse = menu.addAction(self.t("menu_browse"))
         act_new = menu.addAction(self.t("menu_new_threads_one"))
-        hidden = row.name in self._hidden
-        act_hide = menu.addAction(self.t("menu_unhide" if hidden else "menu_hide"))
+        menu.addSeparator()
+        # T-2 导航区: T-2-1 去吧里逛逛
+        act_browse = menu.addAction(self.t("menu_browse"))
+        menu.addSeparator()
+        # T-3 隐藏状态区: T-3-1 隐藏此吧, T-3-2 取消隐藏此吧; 不可用项按当前态禁用
+        act_hide = menu.addAction(self.t("menu_hide"))
+        act_unhide = menu.addAction(self.t("menu_unhide"))
+        act_hide.setEnabled(not hidden)
+        act_unhide.setEnabled(hidden)
         chosen = menu.exec(pos)
         if chosen is act_upload:
             self._upload_avatar(row)
@@ -2117,22 +2125,22 @@ class MainWindow(QMainWindow):
             self._refresh_avatar(row)
         elif chosen is act_reset:
             self._reset_avatar(row)
-        elif chosen is act_browse:
-            self._open_forum(row)
         elif chosen is act_new:
             self._refresh_thread_counts(target_name=row.name)
+        elif chosen is act_browse:
+            self._open_forum(row)
         elif chosen is act_hide:
-            self._toggle_hidden(row)
+            self._set_hidden(row, True)
+        elif chosen is act_unhide:
+            self._set_hidden(row, False)
 
-    def _toggle_hidden(self, row):
-        """切换隐藏态: 持久化后重载列表(沉底仅排序规则, 不写排序缓存)。"""
-        name = row.name
-        hidden = name not in self._hidden
-        main.set_hidden(name, hidden)
+    def _set_hidden(self, row, hidden: bool):
+        """定向设置隐藏态: 持久化后重载列表(沉底仅排序规则, 不写排序缓存)。"""
+        main.set_hidden(row.name, hidden)
         if hidden:
-            self._hidden.add(name)
+            self._hidden.add(row.name)
         else:
-            self._hidden.discard(name)
+            self._hidden.discard(row.name)
         self._populate(self._forums, keep_scroll=True)
 
     def _toggle_show_hidden(self):
