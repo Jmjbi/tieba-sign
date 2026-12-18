@@ -138,7 +138,6 @@ TRANS = {
         "avatar_upload_fail": "[%s] 本地图片读取失败，或不是支持的图片格式。",
         "avatar_reset": "返回默认头像",
         "desc_reset": "返回默认描述",
-        "no_forum_selected": "请先在列表中选择一个贴吧。",
         "avatar_file_filter": "图片文件 (*.jpg *.jpeg *.png *.gif *.webp)",
         "menu_refresh_desc": "重新获取简介",
         "menu_hide": "隐藏此吧",
@@ -398,7 +397,6 @@ TRANS = {
         "avatar_upload_fail": "[%s] Failed to read the local image, or the format is unsupported.",
         "avatar_reset": "Restore default avatar",
         "desc_reset": "Restore default description",
-        "no_forum_selected": "Select a forum in the list first.",
         "avatar_file_filter": "Image files (*.jpg *.jpeg *.png *.gif *.webp)",
         "menu_refresh_desc": "Re-fetch description",
         "menu_hide": "Hide this forum",
@@ -1800,9 +1798,6 @@ class MainWindow(QMainWindow):
         self.btn_cloud.setToolTip(self.t("cloud_tip"))
         self.btn_clear = QPushButton(self.t("clear_btn"))
         self.btn_manage = QPushButton(self.t("manage"))
-        self.btn_upload_avatar = QPushButton(self.t("avatar_upload"))
-        self.btn_upload_avatar.setToolTip(self.t("avatar_upload_tip"))
-        self.btn_upload_avatar.setMinimumHeight(32)
         # 复合账户切换按钮: 外壳一个整体, 主区=弹窗切换, 右侧竖列 ▲/▼=快速循环切换
         switch_host = QWidget()
         switch_host.setObjectName("switchHost")
@@ -1830,7 +1825,6 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.btn_clear, 1, 1)
         grid.addWidget(self.btn_manage, 0, 2)
         grid.addWidget(switch_host, 1, 2)
-        grid.addWidget(self.btn_upload_avatar, 2, 0, 1, 3)
         grid.setColumnStretch(0, 2)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
@@ -1903,7 +1897,6 @@ class MainWindow(QMainWindow):
         self.cb_scheme.currentIndexChanged.connect(self.on_scheme_changed)
         self.btn_help.clicked.connect(self.on_help_account)
         self.btn_manage.clicked.connect(self.on_manage_account)
-        self.btn_upload_avatar.clicked.connect(self._upload_avatar)
         self.btn_switch.clicked.connect(self.on_switch_account)
         self.btn_acc_up.clicked.connect(lambda: self._cycle_account(-1))
         self.btn_acc_down.clicked.connect(lambda: self._cycle_account(1))
@@ -2106,6 +2099,7 @@ class MainWindow(QMainWindow):
         if self._row_index(row) < 0:
             return
         menu = QMenu(self)
+        act_upload = menu.addAction(self.t("avatar_upload"))
         act_refresh = menu.addAction(self.t("avatar_refresh"))
         # 仅有本地自定义头像时才出现「返回默认头像」
         act_reset = None
@@ -2117,7 +2111,9 @@ class MainWindow(QMainWindow):
         hidden = row.name in self._hidden
         act_hide = menu.addAction(self.t("menu_unhide" if hidden else "menu_hide"))
         chosen = menu.exec(pos)
-        if chosen is act_refresh:
+        if chosen is act_upload:
+            self._upload_avatar(row)
+        elif chosen is act_refresh:
             self._refresh_avatar(row)
         elif chosen is act_reset:
             self._reset_avatar(row)
@@ -2160,24 +2156,13 @@ class MainWindow(QMainWindow):
         elif chosen is act_reset:
             self._reset_desc(row)
 
-    def _current_row(self):
-        """取当前选中行控件; 未选中返回 None。"""
-        i = self.lw.currentRow()
-        if i < 0:
-            return None
-        return self.lw.itemWidget(self.lw.item(i))
-
-    def _upload_avatar(self):
-        """本地上传图片 / gif 作为当前选中吧的自定义头像; 自定义头像豁免联网刷新。"""
+    def _upload_avatar(self, row):
+        """本地上传图片 / gif 作为该吧的自定义头像; 自定义头像豁免联网刷新。"""
         if (self.sign_worker and self.sign_worker.isRunning()) or \
                 (self.fetch_worker and self.fetch_worker.isRunning()) or \
                 (self.cloud_worker and self.cloud_worker.isRunning()):
             self.lbl_status.setText(self.t("busy_sign_or_fetch"))
             self._append_log(self.t("busy_sign_or_fetch"), "warn")
-            return
-        row = self._current_row()
-        if row is None:
-            self._append_log(self.t("no_forum_selected"), "warn")
             return
         src, _ = QFileDialog.getOpenFileName(
             self, self.t("avatar_upload"), "", self.t("avatar_file_filter"))
