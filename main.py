@@ -45,6 +45,9 @@ LOG_DIR = os.path.join(BASE_DIR, "logs")
 # 头像与账户无关, 全局共享
 AVATAR_DIR = os.path.join(BASE_DIR, "avatars")
 AVATAR_CACHE_PATH = os.path.join(BASE_DIR, "avatar_cache.json")
+# 用户本地上传的自定义头像(全局共享, 与账户无关); 独立映射与子目录, 返回默认时整体清除
+CUSTOM_AVATAR_PATH = os.path.join(BASE_DIR, "custom_avatar.json")
+CUSTOM_AVATAR_DIR = os.path.join(AVATAR_DIR, "custom")
 # 账户相关缓存按账户隔离: accounts/<账户id>/ 下
 ACCOUNTS_DIR = os.path.join(BASE_DIR, "accounts")
 # 最多同时保存的账户数
@@ -599,6 +602,11 @@ def _wipe_all_local_data() -> None:
             os.remove(AVATAR_CACHE_PATH)
         except Exception:
             pass
+    if os.path.exists(CUSTOM_AVATAR_PATH):
+        try:
+            os.remove(CUSTOM_AVATAR_PATH)
+        except Exception:
+            pass
     if os.path.isdir(LOG_DIR):
         for fn in os.listdir(LOG_DIR):
             fp = os.path.join(LOG_DIR, fn)
@@ -637,7 +645,7 @@ def purge_pending_cache() -> dict:
             shutil.rmtree(AVATAR_DIR)
         except Exception:
             pass
-    for path in (AVATAR_CACHE_PATH, _meta_path(), _snapshot_path(),
+    for path in (AVATAR_CACHE_PATH, CUSTOM_AVATAR_PATH, _meta_path(), _snapshot_path(),
                  _thread_count_path(), _translate_path()):
         if os.path.exists(path):
             try:
@@ -709,6 +717,72 @@ def _avatar_file(name: str, ext: str) -> str:
     # 吧名可能含非 ASCII / 特殊字符, 用 md5 派生安全文件名
     h = hashlib.md5(name.encode("utf-8")).hexdigest()[:12]
     return os.path.join(AVATAR_DIR, "%s.%s" % (h, ext or "jpg"))
+
+
+# ---------- 自定义头像(本地上传, 豁免联网刷新) ----------
+def load_custom_avatar_map() -> dict:
+    return _load_json(CUSTOM_AVATAR_PATH, {})
+
+
+def save_custom_avatar_map(mp: dict) -> None:
+    _save_json(CUSTOM_AVATAR_PATH, mp)
+
+
+def load_custom_avatar(name: str) -> str:
+    """返回本地自定义头像的有效路径; 无自定义 / 文件缺失或为空返回 ""。"""
+    if not name:
+        return ""
+    info = load_custom_avatar_map().get(name)
+    if isinstance(info, dict) and info.get("file"):
+        p = os.path.join(CUSTOM_AVATAR_DIR, info["file"])
+        if os.path.exists(p) and os.path.getsize(p) > 0:
+            return p
+    return ""
+
+
+def set_custom_avatar(name: str, src_path: str) -> str:
+    """把本地图片 / gif 拷贝为该吧自定义头像, 返回落盘路径; 格式非法或读取失败返回 ""。"""
+    try:
+        with open(src_path, "rb") as f:
+            body = f.read()
+        ext = _avatar_ext_from_bytes(body)
+        if not ext:
+            return ""
+        os.makedirs(CUSTOM_AVATAR_DIR, exist_ok=True)
+        h = hashlib.md5(name.encode("utf-8")).hexdigest()[:12]
+        # 清理同一吧旧扩展名残留(格式漂移时避免多图并存)
+        for old in os.listdir(CUSTOM_AVATAR_DIR):
+            if old.startswith(h + "."):
+                try:
+                    os.remove(os.path.join(CUSTOM_AVATAR_DIR, old))
+                except OSError:
+                    pass
+        fname = "%s.%s" % (h, ext)
+        dst = os.path.join(CUSTOM_AVATAR_DIR, fname)
+        with open(dst, "wb") as f:
+            f.write(body)
+        mp = load_custom_avatar_map()
+        mp[name] = {"file": fname,
+                    "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        save_custom_avatar_map(mp)
+        return dst
+    except OSError:
+        return ""
+
+
+def clear_custom_avatar(name: str) -> None:
+    """清除自定义头像: 删除映射与本地文件; 无自定义则不动作。"""
+    mp = load_custom_avatar_map()
+    info = mp.get(name)
+    if isinstance(info, dict) and info.get("file"):
+        p = os.path.join(CUSTOM_AVATAR_DIR, info["file"])
+        try:
+            if os.path.exists(p):
+                os.remove(p)
+        except OSError:
+            pass
+    mp.pop(name, None)
+    save_custom_avatar_map(mp)
 
 
 def _suggest_rows(sess: requests.Session, name: str) -> list:
@@ -839,12 +913,13 @@ def _fetch_thread_num(sess: requests.Session, name: str):
 
 
 def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
-                     fetch_threads: bool = True) -> dict:
+                     fetch_threads: bool = True, keep_desc: bool = False) -> dict:
     """取头像直链/描述/帖子数/分类; 静态信息优先本地永久缓存, 帖数每次联网取最新, 未命中再联网并回写。
 
     meta_mp: 批量场景下由调用方一次性读入的元信息缓存 dict; 传入后查/改都走该内存对象,
              不再逐吧全量读盘/回写, 由调用方在结束时统一 save_meta_cache; 不传则保持独立读写。
     fetch_threads: 是否联网取帖子总数; False 时沿用本地缓存旧帖数, 不触发帖数联网(未签到态提速)。
+    keep_desc: 已有自定义描述时, 本次联网结果不覆盖缓存的简介字段(自定义冻结, 豁免简介刷新)。
     """
     own_mp = meta_mp is None
     cached = (get_cached_meta(name) if own_mp else meta_mp.get(name))
@@ -914,10 +989,14 @@ def fetch_forum_meta(sess: requests.Session, name: str, meta_mp: dict = None,
                   "category_en", "desc_status"):
             merged.setdefault(k, "")
         for k in ("fpic", "desc", "desc_en", "category", "category_en"):
+            # 自定义描述冻结: keep_desc 时联网简介不回填缓存, 保留本地自定义/旧简介
+            if keep_desc and k in ("desc", "desc_en"):
+                continue
             if not str(merged.get(k) or "").strip() and str(meta.get(k) or "").strip():
                 merged[k] = meta[k]
-        # 简介状态随本次联网结果刷新(成功 ok/empty, 失败 failed)
-        merged["desc_status"] = meta["desc_status"]
+        # 简介状态随本次联网结果刷新(成功 ok/empty, 失败 failed); 自定义冻结时保留旧状态
+        if not keep_desc:
+            merged["desc_status"] = meta["desc_status"]
         if fetch_threads and str(meta.get("threads") or "").strip():
             merged["threads"] = meta["threads"]
         merged["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -940,6 +1019,10 @@ def ensure_avatar(sess: requests.Session, name: str, fpic: str = "", logger=None
                不再逐吧全量读盘/回写, 由调用方结束时统一 save_avatar_meta; 不传保持独立读写。
     """
     own_mp = avatar_mp is None
+    # 自定义头像豁免: 已本地上传的吧直接复用本地文件, 不联网刷新、不被云端直链覆盖
+    custom = load_custom_avatar(name)
+    if custom:
+        return custom
     if own_mp:
         mp = load_avatar_meta()
         info = mp.get(name)
@@ -1248,10 +1331,17 @@ def apply_cloud_meta(forums: list, index: dict, logger=None) -> dict:
     # 自定义描述与头像映射循环外一次性读入内存复用, 避免逐吧重复读盘
     desc_map = load_desc_map()
     avatar_mp = load_avatar_meta()
+    custom_avatar_map = load_custom_avatar_map()
 
     def _avatar_cached(name: str) -> bool:
         if _pending_clear:
             return False
+        # 本地自定义头像视为已有头像, 不排入云端下载清单
+        ci = custom_avatar_map.get(name)
+        if isinstance(ci, dict) and ci.get("file"):
+            cp = os.path.join(CUSTOM_AVATAR_DIR, ci["file"])
+            if os.path.exists(cp) and os.path.getsize(cp) > 0:
+                return True
         info = avatar_mp.get(name)
         if not isinstance(info, dict):
             return False

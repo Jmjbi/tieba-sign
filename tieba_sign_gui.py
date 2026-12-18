@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
     QLabel, QPushButton, QListWidget, QListWidgetItem, QTextBrowser,
     QMessageBox, QGroupBox, QCheckBox, QFrame, QLineEdit,
     QDialogButtonBox, QComboBox, QDialog, QFormLayout, QSplitter,
-    QTreeWidget, QTreeWidgetItem, QStyle, QMenu,
+    QTreeWidget, QTreeWidgetItem, QStyle, QMenu, QFileDialog,
 )
 
 
@@ -132,6 +132,14 @@ TRANS = {
         "avatar_refresh": "重新获取头像",
         "avatar_refresh_ok": "[%s] 头像已重新获取。",
         "avatar_refresh_fail": "[%s] 云端索引未取到头像。",
+        "avatar_upload": "本地上传头像",
+        "avatar_upload_tip": "用本地图片 / gif 替换当前选中吧的头像；自定义头像在获取贴吧信息时豁免联网刷新。",
+        "avatar_upload_ok": "[%s] 已使用本地图片作为头像。",
+        "avatar_upload_fail": "[%s] 本地图片读取失败，或不是支持的图片格式。",
+        "avatar_reset": "返回默认头像",
+        "desc_reset": "返回默认描述",
+        "no_forum_selected": "请先在列表中选择一个贴吧。",
+        "avatar_file_filter": "图片文件 (*.jpg *.jpeg *.png *.gif *.webp)",
         "menu_refresh_desc": "重新获取简介",
         "menu_hide": "隐藏此吧",
         "menu_unhide": "取消隐藏此吧",
@@ -384,6 +392,14 @@ TRANS = {
         "avatar_refresh": "Re-fetch avatar",
         "avatar_refresh_ok": "[%s] Avatar re-fetched.",
         "avatar_refresh_fail": "[%s] Avatar not found in cloud index.",
+        "avatar_upload": "Upload local avatar",
+        "avatar_upload_tip": "Replace the selected forum's avatar with a local image / gif; custom avatars are exempt from network refresh when fetching info.",
+        "avatar_upload_ok": "[%s] Local image set as avatar.",
+        "avatar_upload_fail": "[%s] Failed to read the local image, or the format is unsupported.",
+        "avatar_reset": "Restore default avatar",
+        "desc_reset": "Restore default description",
+        "no_forum_selected": "Select a forum in the list first.",
+        "avatar_file_filter": "Image files (*.jpg *.jpeg *.png *.gif *.webp)",
         "menu_refresh_desc": "Re-fetch description",
         "menu_hide": "Hide this forum",
         "menu_unhide": "Unhide this forum",
@@ -1176,7 +1192,8 @@ class FetchWorker(_LangWorker):
                 # 获取信息只补元信息(头像/简介/分类/经验等级称号), 不联网拉帖数、不算新帖差额;
                 # 帖数与新帖运算完全由「查看新帖子」链路(ThreadCountWorker)独立完成
                 meta = main.fetch_forum_meta(
-                    sess, f["name"], meta_mp=meta_mp, fetch_threads=False)
+                    sess, f["name"], meta_mp=meta_mp, fetch_threads=False,
+                    keep_desc=bool(main.load_custom_desc(f["name"])))
                 meta["name"] = f["name"]
                 main.localize_meta(meta, self.lang, tcache=tcache)
                 f["desc"] = meta.get("desc", "")
@@ -1783,6 +1800,9 @@ class MainWindow(QMainWindow):
         self.btn_cloud.setToolTip(self.t("cloud_tip"))
         self.btn_clear = QPushButton(self.t("clear_btn"))
         self.btn_manage = QPushButton(self.t("manage"))
+        self.btn_upload_avatar = QPushButton(self.t("avatar_upload"))
+        self.btn_upload_avatar.setToolTip(self.t("avatar_upload_tip"))
+        self.btn_upload_avatar.setMinimumHeight(32)
         # 复合账户切换按钮: 外壳一个整体, 主区=弹窗切换, 右侧竖列 ▲/▼=快速循环切换
         switch_host = QWidget()
         switch_host.setObjectName("switchHost")
@@ -1810,6 +1830,7 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.btn_clear, 1, 1)
         grid.addWidget(self.btn_manage, 0, 2)
         grid.addWidget(switch_host, 1, 2)
+        grid.addWidget(self.btn_upload_avatar, 2, 0, 1, 3)
         grid.setColumnStretch(0, 2)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
@@ -1882,6 +1903,7 @@ class MainWindow(QMainWindow):
         self.cb_scheme.currentIndexChanged.connect(self.on_scheme_changed)
         self.btn_help.clicked.connect(self.on_help_account)
         self.btn_manage.clicked.connect(self.on_manage_account)
+        self.btn_upload_avatar.clicked.connect(self._upload_avatar)
         self.btn_switch.clicked.connect(self.on_switch_account)
         self.btn_acc_up.clicked.connect(lambda: self._cycle_account(-1))
         self.btn_acc_down.clicked.connect(lambda: self._cycle_account(1))
@@ -2083,6 +2105,10 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self)
         act_refresh = menu.addAction(self.t("avatar_refresh"))
+        # 仅有本地自定义头像时才出现「返回默认头像」
+        act_reset = None
+        if main.load_custom_avatar(row.name):
+            act_reset = menu.addAction(self.t("avatar_reset"))
         menu.addSeparator()
         act_browse = menu.addAction(self.t("menu_browse"))
         act_new = menu.addAction(self.t("menu_new_threads_one"))
@@ -2091,6 +2117,8 @@ class MainWindow(QMainWindow):
         chosen = menu.exec(pos)
         if chosen is act_refresh:
             self._refresh_avatar(row)
+        elif chosen is act_reset:
+            self._reset_avatar(row)
         elif chosen is act_browse:
             self._open_forum(row)
         elif chosen is act_new:
@@ -2120,9 +2148,72 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self)
         act_refresh = menu.addAction(self.t("menu_refresh_desc"))
+        # 仅有自定义描述时才出现「返回默认描述」
+        act_reset = None
+        if main.load_custom_desc(row.name):
+            act_reset = menu.addAction(self.t("desc_reset"))
         chosen = menu.exec(pos)
         if chosen is act_refresh:
             self._refresh_desc(row)
+        elif chosen is act_reset:
+            self._reset_desc(row)
+
+    def _current_row(self):
+        """取当前选中行控件; 未选中返回 None。"""
+        i = self.lw.currentRow()
+        if i < 0:
+            return None
+        return self.lw.itemWidget(self.lw.item(i))
+
+    def _upload_avatar(self):
+        """本地上传图片 / gif 作为当前选中吧的自定义头像; 自定义头像豁免联网刷新。"""
+        if (self.sign_worker and self.sign_worker.isRunning()) or \
+                (self.fetch_worker and self.fetch_worker.isRunning()) or \
+                (self.cloud_worker and self.cloud_worker.isRunning()):
+            self.lbl_status.setText(self.t("busy_sign_or_fetch"))
+            self._append_log(self.t("busy_sign_or_fetch"), "warn")
+            return
+        row = self._current_row()
+        if row is None:
+            self._append_log(self.t("no_forum_selected"), "warn")
+            return
+        src, _ = QFileDialog.getOpenFileName(
+            self, self.t("avatar_upload"), "", self.t("avatar_file_filter"))
+        if not src:
+            return
+        dst = main.set_custom_avatar(row.name, src)
+        if not dst:
+            self._append_log(self.t("avatar_upload_fail", row.name), "warn")
+            return
+        row.set_avatar(dst)
+        row.avatar_path = dst
+        for f in self._forums:
+            if isinstance(f, dict) and f.get("name") == row.name:
+                f["avatar"] = dst
+                break
+        self._append_log(self.t("avatar_upload_ok", row.name))
+
+    def _reset_avatar(self, row):
+        """清除本地自定义头像, 回到云端缓存头像(无缓存则占位图)。"""
+        main.clear_custom_avatar(row.name)
+        mp = main.load_avatar_meta()
+        info = mp.get(row.name)
+        path = ""
+        if isinstance(info, dict):
+            p = os.path.join(main.AVATAR_DIR, info.get("file", ""))
+            if os.path.exists(p) and os.path.getsize(p) > 0:
+                path = p
+        row.set_avatar(path)
+        row.avatar_path = path
+        for f in self._forums:
+            if isinstance(f, dict) and f.get("name") == row.name:
+                f["avatar"] = path
+                break
+
+    def _reset_desc(self, row):
+        """清除自定义描述, 回到缓存默认描述。"""
+        main.set_desc(row.name, "")
+        row._refresh_desc()
 
     def _refresh_avatar(self, row):
         """从 GitHub 云端索引取头像直链下载(仅头像, 不含其他信息); 取不到仅记录失败。"""
