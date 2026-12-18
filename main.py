@@ -1874,6 +1874,17 @@ def set_auto_sign(flag: bool) -> None:
     _write_raw(raw)
 
 
+def get_sound_enabled() -> bool:
+    """操作音效开关(持久化于 config.json 的 sound 字段), 缺省开启。"""
+    return bool(_read_raw().get("sound", True))
+
+
+def set_sound_enabled(flag: bool) -> None:
+    raw = _read_raw()
+    raw["sound"] = bool(flag)
+    _write_raw(raw)
+
+
 def get_scheme_cfg() -> tuple:
     """读取当前签到方案 (scheme, concurrency); scheme ∈ B/C, concurrency 1-8。"""
     raw = _read_raw()

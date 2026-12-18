@@ -13,6 +13,9 @@ datas = []
 binaries = []
 hiddenimports = []
 
+# 内置操作音效(点击/完成)随包打入 _internal/assets/sounds/
+datas.append(("assets/sounds", "assets/sounds"))
+
 # ---- 未使用的 Python 模块: 阻止被静态分析拉入打包 ----
 # 注意: QtQuick/QtQml/QtQuickWidgets/QtPositioning/QtPrintSupport/QtOpenGL 虽界面未直接调用,
 # 但内嵌浏览器(WebEngine)的 DLL 依赖链会拉起它们, 不可排除。

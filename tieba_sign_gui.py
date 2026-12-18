@@ -37,6 +37,7 @@ if os.path.isdir(PYLIB_DIR):
 sys.path.insert(0, BASE_DIR)
 
 import main  # 复用底层签到逻辑
+import sound  # 内置操作音效(点击/完成), 静默兜底
 
 from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QModelIndex, QUrl
 from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices, QMovie, QKeySequence, QShortcut
@@ -2076,6 +2077,8 @@ class MainWindow(QMainWindow):
         act_down.setEnabled(idx < count - 1)
         act_bottom.setEnabled(idx < count - 1)
         chosen = menu.exec(pos)
+        if chosen:
+            sound.play("click")
         if chosen is act_top:
             self._move_row_to(row, "top")
         elif chosen is act_up:
@@ -2122,6 +2125,7 @@ class MainWindow(QMainWindow):
         act_clear = menu.addAction(self.t("menu_clear_log"))
         chosen = menu.exec_(self.log_view.viewport().mapToGlobal(pos))
         if chosen is act_clear:
+            sound.play("click")
             self.log_view.clear()
 
     def _show_avatar_menu(self, row, pos):
@@ -2149,6 +2153,8 @@ class MainWindow(QMainWindow):
         act_hide.setEnabled(not hidden)
         act_unhide.setEnabled(hidden)
         chosen = menu.exec(pos)
+        if chosen:
+            sound.play("click")
         if chosen is act_upload:
             self._upload_avatar(row)
         elif chosen is act_refresh:
@@ -2189,6 +2195,8 @@ class MainWindow(QMainWindow):
         if main.load_custom_desc(row.name):
             act_reset = menu.addAction(self.t("desc_reset"))
         chosen = menu.exec(pos)
+        if chosen:
+            sound.play("click")
         if chosen is act_refresh:
             self._refresh_desc(row)
         elif chosen is act_reset:
@@ -2904,6 +2912,8 @@ class MainWindow(QMainWindow):
             act_down.setEnabled(idx < count - 1)
             act_bottom.setEnabled(idx < count - 1)
             chosen = menu.exec(tree.viewport().mapToGlobal(pos))
+            if chosen:
+                sound.play("click")
             if chosen is act_top:
                 _move_selected("top")
             elif chosen is act_up:
@@ -3019,6 +3029,7 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def on_switch_account(self):
+        sound.play("click")
         if (self.sign_worker and self.sign_worker.isRunning()) or \
                 (self.fetch_worker and self.fetch_worker.isRunning()):
             self.lbl_status.setText(self.t("busy_sign_or_fetch"))
@@ -3100,6 +3111,7 @@ class MainWindow(QMainWindow):
 
     def on_cloud_fill(self):
         """手动触发: 从仓库云端索引补缺本地缺失的描述/头像; 默认离线, 仅此按钮发起云端请求。"""
+        sound.play("click")
         if self.cloud_worker and self.cloud_worker.isRunning():
             return
         if self.fetch_worker and self.fetch_worker.isRunning():
@@ -3121,6 +3133,7 @@ class MainWindow(QMainWindow):
         self.cloud_worker.start()
 
     def _on_cloud_done(self, payload):
+        sound.play("done")
         self.btn_cloud.setEnabled(True)
         self.lbl_status.setText(self.t("status_ready"))
         forums = payload.get("forums", [])
@@ -3362,6 +3375,7 @@ class MainWindow(QMainWindow):
 
     # ---------- 刷新列表 ----------
     def on_refresh(self):
+        sound.play("click")
         if self.fetch_worker and self.fetch_worker.isRunning():
             self._cancel_fetch()
             return
@@ -3417,6 +3431,7 @@ class MainWindow(QMainWindow):
         missing_info = payload.get("missing_info", [])
         # 仅刷新元信息展示; 不算帖数差额、不打新帖日志(新帖运算由「查看新帖子」独立链路完成)
         self._populate(forums)
+        sound.play("done")
         self.lbl_status.setText(self.t("log_fetched", len(forums)))
         self._append_log(self.t("log_fetched2", len(forums)), count_color="#ffb74d")
         if missing_info:
@@ -3432,6 +3447,7 @@ class MainWindow(QMainWindow):
 
         target_name 非空: 仅对该单吧做新帖运算(头像右键菜单); None: 全量吧(底部按钮)。
         """
+        sound.play("click")
         if self.thread_worker and self.thread_worker.isRunning():
             self.thread_worker.request_stop()
             return
@@ -3486,6 +3502,7 @@ class MainWindow(QMainWindow):
         self._append_log(msg, "error")
 
     def _on_thread_counts_done(self, forums):
+        sound.play("done")
         deltas = main.update_thread_counts(forums)
         for f in forums:
             if isinstance(f, dict):
@@ -3548,6 +3565,7 @@ class MainWindow(QMainWindow):
         self._append_log(self.t("log_scheme") % self.cb_scheme.currentText())
 
     def on_toggle_auto_sign(self, checked):
+        sound.play("click")
         main.set_auto_sign(checked)
         self._refresh_auto_btn_text()
         if checked:
@@ -3702,6 +3720,7 @@ class MainWindow(QMainWindow):
 
     # ---------- 开始签到 ----------
     def on_start(self):
+        sound.play("click")
         # 签到进行中: 按钮即「停止签到」, 请求中断后由完成回调恢复界面
         if self.sign_worker and self.sign_worker.isRunning():
             self._auto_run = False
@@ -3813,6 +3832,7 @@ class MainWindow(QMainWindow):
         return '<span style="color:%s">%d</span>' % (color, n)
 
     def _on_sign_done(self, stats, failures, risk, results):
+        sound.play("done")
         self._sign_busy = False
         self._set_busy(False)
         self._set_signing_ui(False)
