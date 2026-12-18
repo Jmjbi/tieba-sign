@@ -1960,9 +1960,11 @@ class MainWindow(QMainWindow):
             f = by_name[name]
             item = QListWidgetItem()
             item.setSizeHint(QSize(60, 72))
+            # 离线渲染也优先命中本地自定义头像, 避免快照残留旧云端路径
+            _custom_avatar = main.load_custom_avatar(name)
             row = ForumRow(
                 name,
-                avatar=f.get("avatar", ""),
+                avatar=_custom_avatar or f.get("avatar", ""),
                 desc=f.get("desc", ""),
                 threads=f.get("threads", ""),
                 category=f.get("category", ""),
