@@ -53,7 +53,7 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角)
-APP_VERSION = "v1.6.0"
+APP_VERSION = "v1.6.1"
 # GitHub 仓库主页(最新版本提示框提供入口)
 REPO_URL = "https://github.com/Jmjbi/tieba-sign"
 
@@ -210,6 +210,15 @@ TRANS = {
             "· 头像、描述等信息永久缓存到本机以加快加载；缺少信息的吧会在缓存加载后后台补取；\n"
             "· 各账户的元信息、清单快照、自定义描述、排序、当日签到记录分别保存，互不串号；头像全局共享；\n"
             "· Cookie 等同于账号登录凭证，仅保存在本机 config.json，请勿截图、外发或提交到远端仓库。"
+        ),
+        "sc_help_title": "快捷键",
+        "sc_help_body": (
+            "F1　查看本快捷键说明\n"
+            "F3　切换上一账户\n"
+            "F4　切换下一账户\n"
+            "F5　开启 / 关闭自动签到\n"
+            "F6　开始 / 取消查看新帖子\n"
+            "Alt+Q　显示 / 隐藏已隐藏的吧"
         ),
         "import_title": "账户凭据导入",
         "label_ph": "备注名（可空）",
@@ -469,6 +478,15 @@ TRANS = {
             "· Avatars, descriptions and other info are cached locally for faster loading; forums missing info are fetched in the background after cache load;\n"
             "· Per-account meta, list snapshot, custom descriptions, order and today's sign records are stored separately and never mixed; avatars are shared globally;\n"
             "· Cookie is equivalent to login credentials; it stays in config.json on this device only — do not screenshot, share or push it to any remote repo."
+        ),
+        "sc_help_title": "Shortcuts",
+        "sc_help_body": (
+            "F1　Show this shortcut list\n"
+            "F3　Switch to previous account\n"
+            "F4　Switch to next account\n"
+            "F5　Toggle auto sign-in\n"
+            "F6　Start / cancel fetching new threads\n"
+            "Alt+Q　Show / hide hidden forums"
         ),
         "import_title": "Import credentials",
         "label_ph": "Label (optional)",
@@ -1842,6 +1860,18 @@ class MainWindow(QMainWindow):
         self._sc_toggle_hidden = QShortcut(QKeySequence("Alt+Q"), self)
         self._sc_toggle_hidden.activated.connect(self._toggle_show_hidden)
 
+        # 快捷键: F1 总览弹窗 / F3 上一账户 / F4 下一账户 / F5 自动签到开关 / F6 开始·取消查看新帖
+        self._sc_help = QShortcut(QKeySequence("F1"), self)
+        self._sc_help.activated.connect(self._show_shortcuts_help)
+        self._sc_acc_prev = QShortcut(QKeySequence("F3"), self)
+        self._sc_acc_prev.activated.connect(lambda: self._cycle_account(-1))
+        self._sc_acc_next = QShortcut(QKeySequence("F4"), self)
+        self._sc_acc_next.activated.connect(lambda: self._cycle_account(1))
+        self._sc_auto = QShortcut(QKeySequence("F5"), self)
+        self._sc_auto.activated.connect(self._toggle_auto_sign_by_key)
+        self._sc_threads = QShortcut(QKeySequence("F6"), self)
+        self._sc_threads.activated.connect(self._refresh_thread_counts)
+
         self.btn_start = QPushButton(self.t("start"))
         self.btn_start.setToolTip(self.t("start_tip"))
         self.btn_start.setMinimumHeight(36)
@@ -2658,6 +2688,26 @@ class MainWindow(QMainWindow):
         if btns is not None and btns.layout() is not None:
             btns.layout().setAlignment(Qt.AlignCenter)
         box.exec()
+
+    def _show_shortcuts_help(self):
+        """F1: 弹出全部快捷键总览; 弹窗打开期间再按 F1 即关闭弹窗。"""
+        box = QMessageBox(self)
+        box.setWindowTitle(self.t("sc_help_title"))
+        box.setText(self.t("sc_help_body"))
+        box.setIcon(QMessageBox.Information)
+        box.addButton(self.t("help_ok"), QMessageBox.AcceptRole)
+        btns = box.findChild(QDialogButtonBox)
+        if btns is not None and btns.layout() is not None:
+            btns.layout().setAlignment(Qt.AlignCenter)
+        # 弹窗局部 F1: 关闭弹窗, 不回落到主窗口快捷键
+        sc = QShortcut(QKeySequence("F1"), box)
+        sc.setContext(Qt.ApplicationShortcut)
+        sc.activated.connect(box.close)
+        box.exec()
+
+    def _toggle_auto_sign_by_key(self):
+        """F5: 翻转自动签到开关; 复用按钮 toggled 信号走统一切换逻辑。"""
+        self.btn_auto.toggle()
 
     def _verify_credentials(self, bduss: str, stoken: str, cookies: dict = None):
         """校验凭据登录态; 返回 (ok, 提示)。"""
