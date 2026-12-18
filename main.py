@@ -1174,6 +1174,17 @@ def _fetch_cloud_avatar_file(name: str, url: str, logger=None):
         path = _avatar_file(name, ext)
         with open(path, "wb") as f:
             f.write(body)
+        # 清理同吧名哈希前缀下其他扩展名残留(图片格式漂移), 避免新旧头像文件并存
+        h = hashlib.md5(name.encode("utf-8")).hexdigest()[:12]
+        keep = os.path.basename(path)
+        try:
+            for fn in os.listdir(AVATAR_DIR):
+                if fn.startswith(h) and fn != keep:
+                    stale = os.path.join(AVATAR_DIR, fn)
+                    if os.path.isfile(stale):
+                        os.remove(stale)
+        except OSError:
+            pass
         entry = {
             "file": os.path.basename(path),
             "url": url,
