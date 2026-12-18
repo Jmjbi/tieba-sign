@@ -2126,6 +2126,12 @@ class MainWindow(QMainWindow):
 
     def _refresh_avatar(self, row):
         """从 GitHub 云端索引取头像直链下载(仅头像, 不含其他信息); 取不到仅记录失败。"""
+        if (self.sign_worker and self.sign_worker.isRunning()) or \
+                (self.fetch_worker and self.fetch_worker.isRunning()) or \
+                (self.cloud_worker and self.cloud_worker.isRunning()):
+            self.lbl_status.setText(self.t("busy_sign_or_fetch"))
+            self._append_log(self.t("busy_sign_or_fetch"), "warn")
+            return
         url = main.cloud_avatar_url(row.name)
         path = None
         if url:
@@ -2147,6 +2153,11 @@ class MainWindow(QMainWindow):
         if path:
             row.set_avatar(path)
             row.avatar_path = path
+            # 同步回写内存清单对应条目, 避免重载列表时沿用旧路径(旧文件已清理则掉回占位图)
+            for f in self._forums:
+                if isinstance(f, dict) and f.get("name") == row.name:
+                    f["avatar"] = path
+                    break
             self._append_log(self.t("avatar_refresh_ok", row.name))
         else:
             self._append_log(self.t("avatar_refresh_fail", row.name), "warn")
