@@ -8,7 +8,6 @@
   "scheme": "C",
   "concurrency": 8,
   "auto_sign": false,
-  "sound": false,
   "lang": "zh",
   "current": "",
   "accounts": []

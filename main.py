@@ -1280,18 +1280,6 @@ def _fetch_cloud_avatar_file(name: str, url: str, logger=None):
         return None
 
 
-def _download_cloud_avatar(name: str, url: str, logger=None):
-    """单头像下载落盘并全量回写 avatar meta(兼容旧调用); 成功返回本地路径。"""
-    res = _fetch_cloud_avatar_file(name, url, logger)
-    if not res:
-        return None
-    path, entry = res
-    mp = load_avatar_meta()
-    mp[name] = entry
-    save_avatar_meta(mp)
-    return path
-
-
 def fetch_thread_num(sess: requests.Session, name: str, fallback: str = "") -> str:
     """联网取最新主题帖总数; 失败回退 fallback 旧值, 不刷新其余元信息。"""
     v = _fetch_thread_num(sess, name)
@@ -1505,10 +1493,6 @@ def load_hidden() -> dict:
 
 def save_hidden(mp: dict) -> None:
     _save_json(_hidden_path(), mp, guard=True)
-
-
-def is_hidden(name: str) -> bool:
-    return bool(load_hidden().get(name))
 
 
 def set_hidden(name: str, hidden: bool) -> None:
@@ -1871,17 +1855,6 @@ def get_auto_sign() -> bool:
 def set_auto_sign(flag: bool) -> None:
     raw = _read_raw()
     raw["auto_sign"] = bool(flag)
-    _write_raw(raw)
-
-
-def get_sound_enabled() -> bool:
-    """操作音效开关(持久化于 config.json 的 sound 字段), 缺省关闭(音效仅源码保留, 不实装)。"""
-    return bool(_read_raw().get("sound", False))
-
-
-def set_sound_enabled(flag: bool) -> None:
-    raw = _read_raw()
-    raw["sound"] = bool(flag)
     _write_raw(raw)
 
 

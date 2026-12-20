@@ -13,8 +13,8 @@ datas = []
 binaries = []
 hiddenimports = []
 
-# 操作音效仅作为源码保留(默认不实装): 素材不随包打入 _internal, 发布包不含音效 WAV。
-# 如需实装, 取消下一行注释即可: datas.append(("assets/sounds", "assets/sounds"))
+# 操作音效已从主程序剥离并归档至 backup/sound/(不入库): 主源码与发布包均不含音效。
+# 如需恢复实装, 见 backup/sound/README.md 中的恢复步骤。
 
 # ---- 未使用的 Python 模块: 阻止被静态分析拉入打包 ----
 # 注意: QtQuick/QtQml/QtQuickWidgets/QtPositioning/QtPrintSupport/QtOpenGL 虽界面未直接调用,
@@ -29,6 +29,8 @@ excludes = [
     "PySide6.QtLabsStyleKit", "PySide6.QtAsyncio",
     # 未用的第三方可选后端(源码仅依赖 requests 及其必需链路)
     "qh3", "jh2", "cryptography", "brotlicffi", "setuptools",
+    # 音效已剥离: 不再需要 Windows 标准库 winsound
+    "winsound",
 ]
 
 # WebEngine DLL 依赖闭包(经 PE 导入表递归解析) + 界面直接使用的 Qt 运行库, 根目录白名单
