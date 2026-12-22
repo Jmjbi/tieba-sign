@@ -255,6 +255,23 @@ def account_cache_today(aid: str) -> bool:
         return False
 
 
+def account_done_today(aid: str) -> set:
+    """读取指定账户当日已签到的吧名集合; 非今日/损坏/缺失返回空集。"""
+    if not aid or aid == "default":
+        return set()
+    cache_path = os.path.join(ACCOUNTS_DIR, aid, "cache.json")
+    if not os.path.exists(cache_path):
+        return set()
+    try:
+        with open(cache_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or data.get("date") != _today_str():
+            return set()
+        return {str(x) for x in data.get("done", [])}
+    except Exception:
+        return set()
+
+
 def is_done_today(cache: dict, name: str) -> bool:
     return name in cache.get("done", [])
 

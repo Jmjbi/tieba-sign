@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import time
+import math
 import random
 import json
 import ssl
@@ -38,7 +39,7 @@ sys.path.insert(0, BASE_DIR)
 
 import main  # 复用底层签到逻辑
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QModelIndex, QUrl
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QPoint, QEvent, QTimer, QModelIndex, QUrl, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QTextCursor, QTextCharFormat, QDesktopServices, QMovie, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
@@ -46,6 +47,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QGroupBox, QCheckBox, QFrame, QLineEdit,
     QDialogButtonBox, QComboBox, QDialog, QFormLayout, QSplitter,
     QTreeWidget, QTreeWidgetItem, QStyle, QMenu, QFileDialog,
+    QGraphicsOpacityEffect,
 )
 
 
@@ -53,7 +55,7 @@ from PySide6.QtWidgets import (
 SEP_LINE = "=====——====="
 
 # 应用版本号(显示在右下角)
-APP_VERSION = "v1.6.1"
+APP_VERSION = "v1.7.0"
 # GitHub 仓库主页(最新版本提示框提供入口)
 REPO_URL = "https://github.com/Jmjbi/tieba-sign"
 
@@ -61,7 +63,7 @@ REPO_URL = "https://github.com/Jmjbi/tieba-sign"
 TRANS = {
     "zh": {
         "window_title": "贴吧自动签到",
-        "help_btn": "如何切换账户",
+        "f1_hint": "按 F1 显示使用说明",
         "alt_hint": "Alt+点击：勾选少则全选，多则单选",
         "clear_btn": "清理缓存",
         "cloud_btn": "云端补全",
@@ -128,12 +130,11 @@ TRANS = {
         "menu_new_threads": "查看新帖子",
         "menu_new_threads_one": "查看当前吧新帖子",
         "thread_cancel_op": "取消操作",
-        "thread_fetching_one": "正在获取当前吧新帖子中……",
+        "thread_fetching_one": "正在获取%s的新帖子中……",
         "avatar_refresh": "重新获取头像",
         "avatar_refresh_ok": "[%s] 头像已重新获取。",
         "avatar_refresh_fail": "[%s] 云端索引未取到头像。",
         "avatar_upload": "本地上传头像",
-        "avatar_upload_tip": "用本地图片 / gif 替换当前选中吧的头像；自定义头像在获取贴吧信息时豁免联网刷新。",
         "avatar_upload_ok": "[%s] 已使用本地图片作为头像。",
         "avatar_upload_fail": "[%s] 本地图片读取失败，或不是支持的图片格式。",
         "avatar_reset": "返回默认头像",
@@ -299,6 +300,11 @@ TRANS = {
         "auto_exit_title": "签到完成",
         "auto_switch_text": "自动签到已完成。账户「%s」今日尚未签到，%d 秒内点击「取消」可留在程序，否则将自动切换到该账户并签到。",
         "auto_finish_text": "%d 秒内无操作将自动退出；点击「确定」关闭提示，点击「退出」退出程序。",
+        "cross_review_title": "发现新增关注吧",
+        "cross_review_text": "发现别的账户另有新增关注吧，是否签到？",
+        "review_running": "正在复核其他账户的关注列表……",
+        "review_found": "复核完成：发现 %d 个账户另有未签到的关注吧。",
+        "review_none": "复核完成：其他账户今日均无新增关注吧。",
         "sign_done_title": "签到结束",
         "sign_stopped_title": "已停止签到",
         "sign_quit": "退出",
@@ -337,7 +343,7 @@ TRANS = {
     },
     "en": {
         "window_title": "Tieba Auto Sign",
-        "help_btn": "How to switch account",
+        "f1_hint": "Press F1 for help",
         "alt_hint": "Alt+click: all when few checked, one when many",
         "clear_btn": "Clear cache",
         "cloud_btn": "Cloud fill",
@@ -396,12 +402,11 @@ TRANS = {
         "menu_new_threads": "View new posts",
         "menu_new_threads_one": "New posts in this forum",
         "thread_cancel_op": "Cancel",
-        "thread_fetching_one": "Fetching new posts for this forum...",
+        "thread_fetching_one": "Fetching new posts for %s...",
         "avatar_refresh": "Re-fetch avatar",
         "avatar_refresh_ok": "[%s] Avatar re-fetched.",
         "avatar_refresh_fail": "[%s] Avatar not found in cloud index.",
         "avatar_upload": "Upload local avatar",
-        "avatar_upload_tip": "Replace the selected forum's avatar with a local image / gif; custom avatars are exempt from network refresh when fetching info.",
         "avatar_upload_ok": "[%s] Local image set as avatar.",
         "avatar_upload_fail": "[%s] Failed to read the local image, or the format is unsupported.",
         "avatar_reset": "Restore default avatar",
@@ -575,6 +580,11 @@ TRANS = {
         "auto_exit_title": "Signing done",
         "auto_switch_text": "Auto sign finished. Account \"%s\" is not signed today. Click Cancel within %d s to stay; otherwise it will be switched to and signed.",
         "auto_finish_text": "The app exits automatically in %d s if idle. Click OK to dismiss, or Exit to quit.",
+        "cross_review_title": "New followed forums",
+        "cross_review_text": "Other accounts have new followed forums not signed today. Sign them now?",
+        "review_running": "Reviewing followed forums of other accounts…",
+        "review_found": "Review done: %d account(s) have followed forums not signed today.",
+        "review_none": "Review done: no new followed forums on other accounts today.",
         "sign_done_title": "Finished",
         "sign_stopped_title": "Stopped",
         "sign_quit": "Exit",
@@ -612,6 +622,201 @@ TRANS = {
         "menu_clear_log": "Clear output",
     },
 }
+
+# 状态栏打趣语句: 按状态分组, 语句内嵌颜文字; 主文案显示 3 秒后渐隐渐显切换到本条。
+# 分组: idle=待命/取消回落 / signed=签到完成 / has_new=有新帖 / no_new=无新帖
+#       review_found=复核有待签 / review_none=复核无新增 / update_latest=已是最新
+#       update_new=发现新版本 / tap=双击状态栏互动句。
+STATUS_TIPS = {
+    "zh": {
+        "idle": [
+            "准备OK，就等你一声令下呀 (｡･ω･｡)",
+            "程序就位啦，想签到随时招呼ね (˶ᵔ ᵕ ᵔ˶)",
+            "今天清单已载入，静静待命中 ₍ᐢ.ˬ.ᐢ₎",
+            "不打扰你，我在旁边候着 (´･ω･`)",
+            "准备好了，想签到时点一下就行 (◍´꒳`◍)",
+            "加载完毕，静待操作 (・ω・)ノ",
+        ],
+        "signed": [
+            "今天签到全部搞定，安心歇着啦 ヽ(=´▽`=)ﾉ",
+            "搞定！关注的吧都签好到咯 ( ´ ▽ ` )ﾉ",
+            "一轮签到顺利结束，今天任务达成 (๑•̀ㅂ•́)و✧",
+            "全部签完，今天份打卡稳稳的 (ﾉ*>∀<)ﾉ",
+            "签到结束，剩下的交给时间就好 (´〜｀)",
+            "辛苦啦，喝口水歇一歇 (´▽｀)",
+        ],
+        "has_new": [
+            "有新帖冒头啦，快去看看 (・∀≦)",
+            "抓到几条新帖子，清单已标好 (๑˃ᴗ˂)ﻭ",
+        ],
+        "no_new": [
+            "翻了一遍，暂时没有新帖子 (´・ω・`)",
+            "新帖空空如也，今天挺安静ね (￣ー￣)",
+        ],
+        "review_found": [
+            "复核发现别的账户还有没签的关注吧 (；・∀・)",
+            "别的账户关注列表里有新增，还没签到 (ﾟДﾟ)",
+            "联网复核：还有待签关注吧，需要时再续签 Σ(ﾟДﾟ)",
+        ],
+        "review_none": [
+            "复核完毕，其他账户今天也没有新增关注吧 (￣ー￣)",
+            "联网核对过，今天所有账户都已签到 (´▽｀)",
+            "无需重复操作，清单确认都签过啦 ( ´∀｀)",
+        ],
+        "update_latest": [
+            "检查过啦，当前就是最新版本だね (´▽｀)",
+            "版本很新，不用折腾更新 (￣▽￣)",
+        ],
+        "update_new": [
+            "发现新版本，可以去更新看看 (๑•̀ㅂ•́)و",
+            "有新版本待命，需要时再升级 (☆▽☆)",
+        ],
+        "tap": [
+            "点我干嘛呀，我又不会跑 (｡･ω･｡)",
+            "再点一下，我也还是这条状态栏 (˶ᵔ ᵕ ᵔ˶)",
+            "被你戳中啦，痒痒的 (´• ω •`)",
+            "别点啦，帖子又不会自己签好 (´･ω･`)",
+            "双击我也变不出新功能哦 (・ω・)ノ",
+            "哼，多点几下也不给你加分 (；・∀・)",
+            "我就在这儿安安静静待着 (´〜｀)",
+            "O0oiI！你这家伙点我点的挺开心的嘛(✿◡‿◡)",
+            "戳一下状态栏，乐子+1 (≧▽≦)",
+        ],
+    },
+    "en": {
+        "idle": [
+            "All set, just awaiting your command (｡･ω･｡)",
+            "Program's ready, ping me whenever you like (˶ᵔ ᵕ ᵔ˶)",
+            "Today's list loaded, standing by quietly ₍ᐢ.ˬ.ᐢ₎",
+            "I'll stay out of your way and wait (´･ω･`)",
+            "Ready, tap start whenever you feel like it (◍´꒳`◍)",
+            "UI loaded, waiting for your move (・ω・)ノ",
+        ],
+        "signed": [
+            "All signed today, you can relax now ヽ(=´▽`=)ﾉ",
+            "Wrapping up! Every followed forum is signed ( ´ ▽ ` )ﾉ",
+            "Round done smoothly, today's tasks are handled (๑•̀ㅂ•́)و✧",
+            "All signed, today's check-in complete (ﾉ*>∀<)ﾉ",
+            "Signing done, leave the rest to time (´〜｀)",
+            "Nice work, take a sip and rest (´▽｀)",
+        ],
+        "has_new": [
+            "New posts popped up, go take a look (・∀≦)",
+            "Caught a few new posts, marked in the list (๑˃ᴗ˂)ﻭ",
+        ],
+        "no_new": [
+            "Looked around, no new posts for now (´・ω・`)",
+            "Nothing new today, quiet and calm (￣ー￣)",
+        ],
+        "review_found": [
+            "Other accounts still have unsigned forums (；・∀・)",
+            "Other accounts have new forums not yet signed (ﾟДﾟ)",
+            "Online review: pending forums remain, sign again if needed Σ(ﾟДﾟ)",
+        ],
+        "review_none": [
+            "Review done, no new forums on other accounts today (￣ー￣)",
+            "Checked online, every account is signed today (´▽｀)",
+            "No repeat needed, all forums confirmed signed ( ´∀｀)",
+        ],
+        "update_latest": [
+            "Checked, you're on the latest version (´▽｀)",
+            "Version is fresh, no update needed (￣▽￣)",
+        ],
+        "update_new": [
+            "A new version is out, go update if you like (๑•̀ㅂ•́)و",
+            "New version waiting, upgrade when ready (☆▽☆)",
+        ],
+        "tap": [
+            "Why poke me, I'm not going anywhere (｡･ω･｡)",
+            "Double-click all you want, I'm still the status bar (˶ᵔ ᵕ ᵔ˶)",
+            "You got me, that tickles (´• ω •`)",
+            "Stop poking, posts won't sign themselves (´･ω･`)",
+            "Double-clicking won't summon new features (・ω・)ノ",
+            "More clicks won't earn you points (；・∀・)",
+            "I'm just chilling right here (´〜｀)",
+            "Glad you're having fun poking me ( ´∀｀)",
+            "Poke the bar, fun points +1 (≧▽≦)",
+        ],
+    },
+}
+
+# 长时待机(Te)链路: 50s Te-1 唤醒 -> 60s 起 18s 内 T-2-1/2 窗口活动 -> 82s 活动3 固定刷屏 -> 90s Te-3 倒数 10s -> Te-4 关闭提示退出
+TE_TIPS = {
+    "zh": {
+        "te1": [
+            "还在吗？稍微动一下鼠标呀 (｡･ω･｡)",
+            "没怎么操作呢〜，别挂着离开呀 (・ω・)ノ",
+            "谁？谁？快回来点一下 (｀・ω・´)",
+        ],
+        "t2_1": "窗口溜达一圈，活动活动筋骨ね (｡･ω･｡)",
+        "t2_2": "轻轻晃一晃，不困吗？(・ω・)ノ",
+        "act3": "还在吗？应我一声呀 (｀・ω・´)",
+        # 活动3 配对: 状态栏颜文字 / 日志唤醒语, 等长按序号一一对应
+        "kao": ["(｡･ω･｡)", "(・ω・)ノ", "(｀・ω・´)", "(￣▽￣)", "(´･ω･`)"],
+        "wake": [
+            "醒醒，这边还挂着呢 (；・∀・)",
+            "等等〜，人还在吧 (・ω・)ノ",
+            "应一声呀，别睡过去呀 (｀・ω・´)",
+            "困了？再坚持一下下 (￣▽￣)",
+            "看这边，还没到收工呢 (´･ω･`)",
+        ],
+        "countdown": "即将自动关闭，剩余 %d 秒",
+        "te4": [
+            "一直没等到你，程序先自己关掉啦 (￣▽￣)",
+            "看你离开挺久了，即将退出 (´〜｀)",
+            "奥亚斯米，程序这就关闭，下次再见 ( ´∀｀)",
+        ],
+        # Te-5 被唤醒反击链; 末句 %d 为 3 秒倒计时占位
+        "te5": [
+            "OO0ooiiiiiii！你这家伙搞什么搞吗？(╬ `▿´)",
+            "害瓦达西提醒你这家伙好久〜( ꒪⌓꒪)",
+            "本当にバカdesu",
+            "我跟你爆了捏…… %d ( ˘ω˘ )",
+        ],
+    },
+    "en": {
+        "te1": [
+            "You there? Move the mouse a bit (｡･ω･｡)",
+            "No action for a while, don't leave it hanging (・ω・)ノ",
+            "Hellooo? Come back and click something (｀・ω・´)",
+        ],
+        "t2_1": "Let the window stretch its legs (｡･ω･｡)",
+        "t2_2": "A little shake, don't doze off (・ω・)ノ",
+        "act3": "You still there? Say something (｀・ω・´)",
+        "kao": ["(｡･ω･｡)", "(・ω・)ノ", "(｀・ω・´)", "(￣▽￣)", "(´･ω･`)"],
+        "wake": [
+            "Hey, you're still logged in here (；・∀・)",
+            "Wait up, you still there? (・ω・)ノ",
+            "Answer me, don't drift off (｀・ω・´)",
+            "Sleepy? Hang on a little longer (￣▽￣)",
+            "Look this way, we're not done yet (´･ω･`)",
+        ],
+        "countdown": "Closing automatically in %d second(s)",
+        "te4": [
+            "Didn't hear back, the app will close itself (￣▽￣)",
+            "Looks like you've been away, exiting soon (´〜｀)",
+            "Good night, closing the app. See you next time ( ´∀｀)",
+        ],
+        "te5": [
+            "OO0ooiiiiiii! What are you doing there? (╬ `▿´)",
+            "I've been waiting for you for ages~ ( ꒪⌓꒪)",
+            "Seriously, you idiot deus",
+            "I've had enough of you…… %d ( ˘ω˘ )",
+        ],
+    },
+}
+
+# Te 链路时间参数(秒, 自最后有效操作起算)
+TE_WAKE_TE1 = 50        # 满 50s 出 Te-1 唤醒(三选一)
+TE_T2_START = 60        # 满 60s 开始派发 T-2 窗口活动
+TE_T2_WINDOW = 18       # T-2-1/2 在 60s 之后 18s 内入队
+TE_ACT3_FIXED = 82      # 活动3(颜文字刷屏)固定 82s 开始
+TE_COUNTDOWN_START = 90  # 满 90s 进入 Te-3 倒数
+TE_COUNTDOWN_SECS = 10  # 倒数秒数
+TE_KAO_ROUNDS = 6       # 活动3 颜文字刷屏轮数(贴近版本号尾数, 可调)
+TE_ACT_MOVE_MS = 3000   # 活动1/2 持续时长
+TE5_GAP_MS = 1500       # Te-5 反击句之间间隔(不含逐字/渐变显示时长)
+TE5_COUNTDOWN_SECS = 3  # Te-5 末句嵌入的倒数秒数
 
 
 def _tr(lang: str, key: str, *a, **kw) -> str:
@@ -692,6 +897,7 @@ class _RenameEdit(_DescEdit):
     def __init__(self, orig: str = "", parent=None):
         super().__init__(parent)
         self.orig_text = orig
+        self.setText(orig)
         self._done = False
 
     def _finish(self, submit: bool):
@@ -891,8 +1097,9 @@ class ForumRow(QFrame):
         self.status_badge.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.status_badge)
 
-        # 勾选框
+        # 勾选框: 悬停时以原生 tooltip 显示 Alt 勾选操作说明(非常驻悬浮条)
         self.check = QCheckBox()
+        self.check.setToolTip(_tr(self.lang, "alt_hint"))
         self.check.installEventFilter(self)
         lay.addWidget(self.check)
 
@@ -1264,7 +1471,7 @@ class FetchWorker(_LangWorker):
             self.failed.emit(_tr(self.lang, "fetch_exc", msg))
 
 
-class SignWorker(QThread):
+class SignWorker(_LangWorker):
     """后台执行签到, 通过信号回传日志/进度/汇总。"""
 
     log = Signal(str)
@@ -1272,12 +1479,11 @@ class SignWorker(QThread):
     finished_run = Signal(dict, list, bool, list)
 
     def __init__(self, cfg, sess, tbs, targets, lang="zh", account_label="", parent=None):
-        super().__init__(parent)
+        super().__init__(lang, parent)
         self.cfg = cfg
         self.sess = sess
         self.tbs = tbs
         self.targets = targets
-        self.lang = lang
         self.account_label = str(account_label or "")
         # 文件日志: 逐条耗时与端到端总耗时落盘, 便于复盘签到速度曲线
         self.file_log, self.log_path = main.make_file_logger("sign")
@@ -1636,16 +1842,15 @@ class UpdateDownloadWorker(_LangWorker):
             self.failed.emit(f"{type(e).__name__}: {str(e)[:160]}")
 
 
-class CloudMetaWorker(QThread):
+class CloudMetaWorker(_LangWorker):
     """后台拉取云端公开索引, 为本地缺失的描述/头像补缺; 纯只读下载, 不上报本机信息。"""
 
     done = Signal(dict)
     failed = Signal(str)
 
     def __init__(self, forums, lang="zh", parent=None):
-        super().__init__(parent)
+        super().__init__(lang, parent)
         self.forums = forums
-        self.lang = lang
 
     def run(self):
         try:
@@ -1701,6 +1906,58 @@ class ThreadCountWorker(_LangWorker):
             self.failed.emit(_tr(self.lang, "cloud_error", str(e)))
 
 
+class CrossAccountReviewWorker(_LangWorker):
+    """本地判当日全部签完后, 联网复核其他账户是否存在新增(未签)关注吧。
+
+    逐账户用其凭据拉取最新关注列表, 比对当日已签集合; 存在未签吧即视为待签账户。
+    单个账户登录失效/拉取失败则跳过, 不影响其他账户复核。
+    """
+
+    pending_found = Signal(list)
+    failed = Signal(str)
+
+    def __init__(self, accounts, current_id, attempted, lang="zh", parent=None):
+        super().__init__(lang, parent)
+        self._accounts = accounts
+        self._current_id = current_id
+        self._attempted = set(attempted or [])
+        self._stop = False
+
+    def request_stop(self):
+        """请求停止: 循环在下一个账户之前退出。"""
+        self._stop = True
+
+    def run(self):
+        try:
+            pending = []
+            for a in self._accounts:
+                if self._stop:
+                    break
+                aid = a.get("id")
+                if not aid or aid == self._current_id or aid in self._attempted:
+                    continue
+                bduss = a.get("BDUSS", "")
+                if not bduss:
+                    continue
+                try:
+                    sess = main.build_session({
+                        "BDUSS": bduss,
+                        "STOKEN": a.get("STOKEN", ""),
+                        "cookies": a.get("cookies") or {},
+                    })
+                    stub = _LogStub(lambda m: None)
+                    forums = main.fetch_followed(sess, stub, lang=self.lang)
+                    done = main.account_done_today(aid)
+                    if any(isinstance(f, dict) and f.get("name")
+                           and f["name"] not in done for f in forums):
+                        pending.append(a)
+                except Exception:
+                    continue
+            self.pending_found.emit(pending)
+        except Exception as e:
+            self.failed.emit(_tr(self.lang, "cloud_error", str(e)))
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1721,12 +1978,62 @@ class MainWindow(QMainWindow):
         self.update_dl_worker = None
         self.cloud_worker = None
         self.thread_worker = None
+        self.review_worker = None
         self._thread_target = None  # 本次新帖运算的单吧名; None 表示全量
         self._forums = []
+        # 清单是否已是当前账户一次成功联网拉取的结果; 离线快照填充为 False, 联网就绪才为 True。
+        # 签到派发据此避免用陈旧/上一账户清单判重, 漏掉新关注的吧。
+        self._forums_loaded = False
         self._has_success = False   # 本次会话是否有成功签到
         self._quit_clicks = 0       # 未完成时退出按钮点击计数(三击退出)
         self._auto_run = False      # 本次是否由自动签到触发(结束后弹倒计时退出框)
         self._auto_attempted = set()  # 本次自动轮签流程已尝试切换过的账户 id, 防止失败账户反复死循环
+        self._last_tip_text = ""      # 上一条状态栏打趣语, 避免连续两次抽到同一条
+        self._quip_timer = None       # 主文案停留 3 秒后切换打趣语的定时器
+        self._quip_fade = None        # 打趣语渐隐/渐显动画
+        self._pending_quip = ""       # 待切换的打趣语
+        self._pending_quip_base = None  # 打趣语对应的主文案(被新状态覆盖则放弃切换)
+        self._status_effect_obj = None  # 状态栏透明度特效(懒加载)
+        self._status_float = None      # 悬浮上下飘动动画
+        self._status_float_y0 = 0      # 悬浮动画起始 y 坐标
+        self._type_timer = None        # 反应句逐字渐显定时器
+        self._type_delay = None        # 颜文字先出后的逐字延迟定时器
+        self._type_words = ""          # 待逐字显示的文字部分
+        self._type_kao = ""            # 句尾颜文字部分(先显示)
+        self._type_sep = ""            # 文字与颜文字间分隔符
+        self._type_index = 0           # 逐字已出字符数
+        self._type_done_callback = None  # 逐字动画完成后的回调(一次性)
+        self._grow_timer = None        # 单击平滑放大定时器
+        self._grow_start = 0.0         # 单击放大起始时刻
+        self._base_pt = 0.0            # 基准字号(磅)
+        self._click_lock_until = 0.0   # 双击后 0.3s 冷却截止时刻
+        # Te 长时待机关闭链路
+        self._te_last_active = time.monotonic()  # 最后一次有效操作时刻
+        self._te_stage = 0             # 0=未触发 1=Te-1 已出 2=T-2 活动中 3=倒数退出中
+        self._te_monitor = None        # 1s 闲置监控定时器
+        self._te_sched = []            # 活动 singleShot 定时器
+        self._te_queue = []            # 待跑活动队列(排队执行, busy 不丢弃)
+        self._te_t2_scheduled = False  # T-2-1/2 是否已入队
+        self._te_act3_done = False     # 活动3(82s 固定)是否已跑
+        self._te_activity_busy = False # 活动阻隔: 同一时间只跑一个窗口活动
+        self._te_act_timer = None      # 活动2/3 节拍定时器
+        self._te_act_anim = None       # 活动1 位置动画引用(防回收)
+        self._te_win_pos0 = None       # 活动前窗口位置
+        self._te_kao_left = 0          # 活动3 剩余刷屏轮数
+        self._te_kao_idx = 0
+        self._te_count_timer = None    # 倒数定时器
+        self._te_count_left = 0
+        self._te_quit_timer = None     # 倒数结束后延迟退出定时器
+        # Te-5 被唤醒反击链(倒数中被单击/双击触发)
+        self._te5_active = False       # 是否处于 Te-5 链(屏蔽普通 Te 监控)
+        self._te5_queue = []           # 待输出的反击句队列
+        self._te5_step_timer = None    # 句间 1.5s 间隔定时器
+        self._te5_count_timer = None   # 末句 3s 倒数定时器
+        self._te5_count_left = 0
+        self._te5_template = ""        # 末句模板(含 %d 占位)
+        self._te5_fade = None          # Te-5 渐隐/渐显动画引用(防回收)
+        self._review_startup = False  # 本次复核是否为启动后 D 链路(不弹自动结束框)
+        self._startup_review_done = False  # 启动 D 复核是否已触发过(仅一次)
         self._forum_names = set()    # 当前列表吧名, 用于日志中把吧名标白
         self._hidden = set(main.load_hidden().keys())  # 已隐藏吧名(仍签到, 不进日志, 不参与新帖)
         self._show_hidden = False   # Alt+Q 临时开关: 是否在列表显示隐藏吧(仅内存, 不持久化)
@@ -1746,9 +2053,546 @@ class MainWindow(QMainWindow):
         if main.get_last_update_check() != date.today().isoformat():
             main.set_last_update_check(date.today().isoformat())
             QTimer.singleShot(1500, lambda: self.on_check_update(auto=True))
+        self._te_start_monitor()
 
     def t(self, key: str, *a, **kw) -> str:
         return _tr(self.lang, key, *a, **kw)
+
+    def _pick_status_tip(self, group: str) -> str:
+        """从指定分组随机取一条打趣语; 与上一条重复则重抽一次。"""
+        pool = STATUS_TIPS.get(self.lang, STATUS_TIPS["zh"]).get(group, [])
+        if not pool:
+            return ""
+        pick = random.choice(pool)
+        if len(pool) > 1 and pick == self._last_tip_text:
+            pick = random.choice(pool)
+        self._last_tip_text = pick
+        return pick
+
+    def _get_status_effect(self) -> QGraphicsOpacityEffect:
+        """懒加载状态栏透明度特效。"""
+        if self._status_effect_obj is None:
+            self._status_effect_obj = QGraphicsOpacityEffect(self.lbl_status)
+            self.lbl_status.setGraphicsEffect(self._status_effect_obj)
+            self._status_effect_obj.setOpacity(1.0)
+        return self._status_effect_obj
+
+    def _cancel_quip(self) -> None:
+        """取消尚未执行的打趣语切换, 复位透明度。"""
+        if self._quip_timer is not None:
+            self._quip_timer.stop()
+            self._quip_timer = None
+        if self._quip_fade is not None:
+            self._quip_fade.stop()
+            self._quip_fade = None
+        self._stop_type()
+        self._pending_quip = ""
+        self._pending_quip_base = None
+        if self._status_effect_obj is not None:
+            self._status_effect_obj.setOpacity(1.0)
+
+    def _set_status_tail(self, base: str, group: str) -> None:
+        """先显示与日志相符的主文案, 3 秒后经两次 0.5 秒渐隐/渐显切到打趣语。"""
+        self._cancel_quip()
+        self.lbl_status.setText(base)
+        quip = self._pick_status_tip(group)
+        if not quip:
+            return
+        self._pending_quip = quip
+        self._pending_quip_base = base if base else None
+        self._quip_timer = QTimer(self)
+        self._quip_timer.setSingleShot(True)
+        self._quip_timer.timeout.connect(self._begin_quip_fade)
+        self._quip_timer.start(3000)
+
+    def _begin_quip_fade(self) -> None:
+        """主文案停留 3 秒后渐隐; 若已被新状态覆盖则放弃切换。"""
+        if self._pending_quip_base is not None and self.lbl_status.text() != self._pending_quip_base:
+            self._cancel_quip()
+            return
+        eff = self._get_status_effect()
+        self._quip_fade = QPropertyAnimation(eff, b"opacity", self)
+        self._quip_fade.setDuration(500)
+        self._quip_fade.setEasingCurve(QEasingCurve.InOutQuad)
+        self._quip_fade.setStartValue(1.0)
+        self._quip_fade.setEndValue(0.0)
+        self._quip_fade.finished.connect(self._swap_to_quip)
+        self._quip_fade.start()
+
+    def _swap_to_quip(self) -> None:
+        """渐隐结束后换打趣语: 颜文字先出, 文字延迟后逐字渐显, 再渐显。"""
+        self._render_quip(self._pending_quip)
+        eff = self._get_status_effect()
+        self._quip_fade = QPropertyAnimation(eff, b"opacity", self)
+        self._quip_fade.setDuration(500)
+        self._quip_fade.setEasingCurve(QEasingCurve.InOutQuad)
+        self._quip_fade.setStartValue(0.0)
+        self._quip_fade.setEndValue(1.0)
+        self._quip_fade.finished.connect(lambda: setattr(self, "_quip_fade", None))
+        self._quip_fade.start()
+        self._pending_quip = ""
+        self._pending_quip_base = None
+
+    @staticmethod
+    def _is_text_char(ch: str) -> bool:
+        """判断是否为句子主体文字字符(汉字/ASCII 字母数字/文字标点); 括号假名希腊符号归颜文字。"""
+        o = ord(ch)
+        if 0x4e00 <= o <= 0x9fff:
+            return True
+        if ch.isascii() and ch.isalnum():
+            return True
+        return ch in "，。！？、；：“”‘’《》…—·〜～~,!.?':\""
+
+    @classmethod
+    def _split_kaomoji(cls, text: str):
+        """把一句拆成 (文字部分, 句尾颜文字部分); 无颜文字时后者为空。"""
+        last = -1
+        for i, ch in enumerate(text):
+            if cls._is_text_char(ch):
+                last = i
+        if last < 0:
+            return "", text.strip()
+        words = text[:last + 1].rstrip()
+        kao = text[last + 1:].strip()
+        return words, kao
+
+    def _render_quip(self, text: str) -> None:
+        """颜文字先正常显示, 0.3 秒后文字部分逐字从左至右渐显。"""
+        self._stop_type()
+        words, kao = self._split_kaomoji(text)
+        self._type_words = words
+        self._type_kao = kao
+        self._type_sep = " " if words and kao else ""
+        self._type_index = 0
+        self.lbl_status.setText(kao)
+        self._type_delay = QTimer(self)
+        self._type_delay.setSingleShot(True)
+        self._type_delay.timeout.connect(self._start_type)
+        self._type_delay.start(300)
+
+    def _start_type(self) -> None:
+        if not self._type_words:
+            return
+        self._type_timer = QTimer(self)
+        self._type_timer.timeout.connect(self._type_next)
+        self._type_timer.start(45)
+
+    def _type_next(self) -> None:
+        self._type_index += 1
+        partial = self._type_words[:self._type_index]
+        self.lbl_status.setText(partial + self._type_sep + self._type_kao)
+        if self._type_index >= len(self._type_words):
+            self._stop_type()
+
+    def _stop_type(self) -> None:
+        for attr in ("_type_delay", "_type_timer"):
+            t = getattr(self, attr, None)
+            if t is not None:
+                t.stop()
+                setattr(self, attr, None)
+        cb = self._type_done_callback
+        self._type_done_callback = None
+        if cb is not None:
+            cb()
+
+    def eventFilter(self, obj, event):
+        """状态栏悬浮飘动; 单击平滑放大; 双击切互动打趣句; 应用级有效操作重置 Te 闲置。"""
+        et = event.type()
+        if et in (QEvent.MouseButtonPress, QEvent.KeyPress) and self._is_valid_action(obj, event):
+            self._te_reset_active()
+        if obj is self.lbl_status:
+            if et == QEvent.Enter:
+                self._status_hover(True)
+            elif et == QEvent.Leave:
+                self._status_hover(False)
+            elif et in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+                if self._te5_active:
+                    # Te-5 反击链进行中: 单击/双击均不响应(不放大、不切句、不设冷却)
+                    return super().eventFilter(obj, event)
+                elif self._te_stage == 3:
+                    # 倒数中被单击/双击: 撤回关闭计时, 进入 Te-5 反击链
+                    self._te5_activate()
+                elif et == QEvent.MouseButtonPress:
+                    if event.button() == Qt.LeftButton and not self._click_locked():
+                        self._animate_grow()
+                else:
+                    if not self._click_locked():
+                        self._show_tap_quip()
+                        self._click_lock_until = time.monotonic() + 0.3
+        return super().eventFilter(obj, event)
+
+    _INTERACTIVE_WIDGETS = {"QPushButton", "QCheckBox", "QComboBox", "QLineEdit",
+                            "QListWidget", "QSpinBox", "QRadioButton", "QMenu"}
+
+    def _is_valid_action(self, obj, event) -> bool:
+        """判断是否为程序内有效操作(无功能区点击不计入闲置重置)。"""
+        if event.type() == QEvent.KeyPress:
+            return True
+        if event.type() == QEvent.MouseButtonPress:
+            return obj is not None and type(obj).__name__ in self._INTERACTIVE_WIDGETS
+        return False
+
+    def _click_locked(self) -> bool:
+        return time.monotonic() < self._click_lock_until
+
+    def _animate_grow(self) -> None:
+        """单击: 1 秒内平滑放大到 1.15 倍(ease-out)。"""
+        if self._grow_timer is not None:
+            return
+        if self._base_pt <= 0:
+            f = self.lbl_status.font()
+            self._base_pt = f.pointSizeF() if f.pointSizeF() > 0 else 9.0
+        self._grow_start = time.monotonic()
+        self._grow_timer = QTimer(self)
+        self._grow_timer.timeout.connect(self._grow_tick)
+        self._grow_timer.start(16)
+
+    def _grow_tick(self) -> None:
+        t = (time.monotonic() - self._grow_start) / 1.0
+        if t >= 1:
+            t = 1.0
+            self._grow_timer.stop()
+            self._grow_timer = None
+        ease = 1.0 - (1.0 - t) ** 2
+        self._apply_grow(1.0 + 0.15 * ease)
+
+    def _apply_grow(self, v: float) -> None:
+        f = self.lbl_status.font()
+        f.setPointSizeF(self._base_pt * v)
+        self.lbl_status.setFont(f)
+
+    def _status_hover(self, enter: bool) -> None:
+        """悬浮时不改变字号/字重, 仅做小幅上下飘动动画; 离开停止并复位。"""
+        lbl = self.lbl_status
+        if enter:
+            self._status_float_y0 = lbl.y()
+            if self._status_float is not None:
+                self._status_float.stop()
+            self._status_float = QPropertyAnimation(lbl, b"pos", self)
+            self._status_float.setDuration(1200)
+            self._status_float.setLoopCount(-1)
+            self._status_float.setEasingCurve(QEasingCurve.InOutQuad)
+            x = lbl.x()
+            y0 = self._status_float_y0
+            self._status_float.setKeyValueAt(0.0, QPoint(x, y0))
+            self._status_float.setKeyValueAt(0.5, QPoint(x, y0 - 2))
+            self._status_float.setKeyValueAt(1.0, QPoint(x, y0))
+            self._status_float.start()
+        else:
+            if self._status_float is not None:
+                self._status_float.stop()
+                self._status_float = None
+            lbl.move(lbl.x(), self._status_float_y0)
+
+    def _show_tap_quip(self) -> None:
+        """双击状态栏: 取消待切换, 逐字显示一条互动打趣句。"""
+        self._cancel_quip()
+        quip = self._pick_status_tip("tap")
+        if quip:
+            self._render_quip(quip)
+
+    # ---------------- Te 长时待机关闭链路 ----------------
+    def _te_tip(self, key: str) -> str:
+        pool = TE_TIPS.get(self.lang, TE_TIPS["zh"]).get(key, "")
+        if isinstance(pool, list):
+            return random.choice(pool) if pool else ""
+        return pool
+
+    def _te_pool(self, key: str) -> list:
+        """取原始列表(用于按序号配对, 不做随机抽取)。"""
+        pool = TE_TIPS.get(self.lang, TE_TIPS["zh"]).get(key, [])
+        return pool if isinstance(pool, list) else []
+
+    def _te_busy(self) -> bool:
+        """后台是否有任务在跑; 忙碌期间不推进待机退出。"""
+        for w in (self.sign_worker, self.fetch_worker, self.thread_worker,
+                  self.cloud_worker, self.review_worker, self.update_worker,
+                  self.update_dl_worker):
+            if w is not None and getattr(w, "isRunning", lambda: False)():
+                return True
+        return bool(self._sign_busy)
+
+    def _te_start_monitor(self) -> None:
+        if self._te_monitor is None:
+            self._te_monitor = QTimer(self)
+            self._te_monitor.timeout.connect(self._te_tick)
+            self._te_monitor.start(1000)
+
+    def _te_reset_active(self) -> None:
+        """有效操作: 刷新闲置计时; Te 已触发则整条撤回。Te-5 链中不打断。"""
+        if self._te5_active:
+            return
+        if self._te_stage != 0:
+            self._te_cancel()
+        self._te_last_active = time.monotonic()
+
+    def _te_tick(self) -> None:
+        if self._te5_active:
+            return
+        if self._te_busy():
+            self._te_last_active = time.monotonic()
+            return
+        idle = time.monotonic() - self._te_last_active
+        # Te-1: 满 50s 随机一条唤醒语
+        if self._te_stage == 0 and idle >= TE_WAKE_TE1:
+            self._te_trigger_te1()
+        # T-2-1/2: 满 60s 起 18s 窗口内随机入队
+        if not self._te_t2_scheduled and idle >= TE_T2_START:
+            self._te_schedule_t2()
+        # 活动3: 固定 82s 入队(排队执行, 不丢弃)
+        if not self._te_act3_done and idle >= TE_ACT3_FIXED:
+            self._te_enqueue(3)
+            self._te_act3_done = True
+        # Te-3: 满 90s 进入 10s 倒数
+        if self._te_stage < 3 and idle >= TE_COUNTDOWN_START:
+            self._te_enter_countdown()
+
+    def _te_trigger_te1(self) -> None:
+        self._te_stage = 1
+        self._cancel_quip()
+        msg = self._te_tip("te1")
+        self.lbl_status.setText(msg)
+        self._append_log(msg, "warn")
+
+    def _te_schedule_t2(self) -> None:
+        """T-2-1/2 随机顺序, 在 60s 之后 0~18s 内随机延迟入队。"""
+        self._te_t2_scheduled = True
+        order = [1, 2]
+        random.shuffle(order)
+        delays = sorted(random.sample(range(0, TE_T2_WINDOW + 1), 2))
+        for act, delay in zip(order, delays):
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(lambda a=act: self._te_enqueue(a))
+            t.start(delay * 1000)
+            self._te_sched.append(t)
+        self._te_stage = 2
+
+    def _te_enqueue(self, act: int) -> None:
+        """活动入队; 已进倒数则不再加入。"""
+        if self._te_stage >= 3:
+            return
+        if act not in self._te_queue:
+            self._te_queue.append(act)
+        self._te_run_next()
+
+    def _te_run_next(self) -> None:
+        """队列取出下一个活动; busy/后台忙时留在队列, 不丢弃。"""
+        if self._te_activity_busy or not self._te_queue:
+            return
+        if self._te_busy():
+            return
+        act = self._te_queue.pop(0)
+        self._te_activity_busy = True
+        self._te_win_pos0 = self.pos()
+        if act == 1:
+            self._te_act_move()
+        elif act == 2:
+            self._te_act_shake()
+        else:
+            self._te_act_kao()
+
+    def _te_activity_done(self) -> None:
+        self._te_activity_busy = False
+        self._te_act_anim = None
+        if self._te_win_pos0 is not None:
+            self.move(self._te_win_pos0)
+        self._te_run_next()
+
+    def _te_act_move(self) -> None:
+        """活动1(T-2-1): 四向移动 3s 后回到原位。"""
+        x0, y0 = self._te_win_pos0.x(), self._te_win_pos0.y()
+        anim = QPropertyAnimation(self, b"pos", self)
+        anim.setDuration(TE_ACT_MOVE_MS)
+        anim.setEasingCurve(QEasingCurve.InOutQuad)
+        anim.setKeyValueAt(0.0, QPoint(x0, y0))
+        anim.setKeyValueAt(0.25, QPoint(x0 + 24, y0 - 18))
+        anim.setKeyValueAt(0.5, QPoint(x0 - 24, y0 + 18))
+        anim.setKeyValueAt(0.75, QPoint(x0 - 18, y0 - 14))
+        anim.setKeyValueAt(1.0, QPoint(x0, y0))
+        anim.finished.connect(self._te_activity_done)
+        self._te_act_anim = anim
+        self.lbl_status.setText(self._te_tip("t2_1"))
+        anim.start()
+
+    def _te_act_shake(self) -> None:
+        """活动2(T-2-2): 上下震动 3s。"""
+        self.lbl_status.setText(self._te_tip("t2_2"))
+        self._te_shake_t = 0
+        self._te_act_timer = QTimer(self)
+        self._te_act_timer.timeout.connect(self._te_shake_tick)
+        self._te_act_timer.start(30)
+
+    def _te_shake_tick(self) -> None:
+        self._te_shake_t += 30
+        x0, y0 = self._te_win_pos0.x(), self._te_win_pos0.y()
+        if self._te_shake_t >= TE_ACT_MOVE_MS:
+            self.move(x0, y0)
+            self._te_act_timer.stop()
+            self._te_act_timer = None
+            self._te_activity_done()
+            return
+        dy = int(5 * math.sin(self._te_shake_t / 60.0))
+        self.move(x0, y0 + dy)
+
+    def _te_act_kao(self) -> None:
+        """活动3(82s 固定): 状态栏轮换颜文字, 日志隔行刷唤醒语, 共 N 轮。"""
+        self.lbl_status.setText(self._te_tip("act3"))
+        self._te_kao_left = TE_KAO_ROUNDS
+        self._te_kao_idx = 0
+        self._te_act_timer = QTimer(self)
+        self._te_act_timer.timeout.connect(self._te_kao_tick)
+        self._te_act_timer.start(500)
+
+    def _te_kao_tick(self) -> None:
+        if self._te_kao_left <= 0:
+            self._te_act_timer.stop()
+            self._te_act_timer = None
+            self._te_activity_done()
+            return
+        kao_pool = self._te_pool("kao")
+        wake_pool = self._te_pool("wake")
+        idx = self._te_kao_idx % len(kao_pool)
+        self.lbl_status.setText(kao_pool[idx])
+        self._te_kao_idx += 1
+        try:
+            self._append_log(wake_pool[idx % len(wake_pool)])
+            self._append_log("")  # 隔行输出唤醒语
+        except Exception:
+            pass
+        self._te_kao_left -= 1
+
+    def _te_enter_countdown(self) -> None:
+        self._te_stage = 3
+        self._te_cancel_sched()
+        self._te_queue = []
+        self._te_count_left = TE_COUNTDOWN_SECS
+        self._te_refresh_countdown()
+        self._te_count_timer = QTimer(self)
+        self._te_count_timer.timeout.connect(self._te_count_tick)
+        self._te_count_timer.start(1000)
+
+    def _te_refresh_countdown(self) -> None:
+        self.lbl_status.setText(self._te_tip("countdown") % self._te_count_left)
+
+    def _te_count_tick(self) -> None:
+        self._te_count_left -= 1
+        if self._te_count_left > 0:
+            self._te_refresh_countdown()
+            return
+        self._te_count_timer.stop()
+        self._te_count_timer = None
+        msg = self._te_tip("te4")
+        self.lbl_status.setText(msg)
+        self._append_log(msg, "warn")
+        self._te_quit_timer = QTimer(self)
+        self._te_quit_timer.setSingleShot(True)
+        self._te_quit_timer.timeout.connect(self._te_shutdown)
+        self._te_quit_timer.start(1000)
+
+    def _te_shutdown(self) -> None:
+        QApplication.quit()
+
+    def _te_cancel_sched(self) -> None:
+        for t in self._te_sched:
+            t.stop()
+        self._te_sched = []
+
+    def _te_cancel(self) -> None:
+        """撤回整条 Te 链路: 停定时器/活动, 复位窗口位置, 监控继续计时。"""
+        self._te_cancel_sched()
+        self._te_queue = []
+        if self._te_act_timer is not None:
+            self._te_act_timer.stop()
+            self._te_act_timer = None
+        if self._te_act_anim is not None:
+            self._te_act_anim.stop()
+            self._te_act_anim = None
+        if self._te_count_timer is not None:
+            self._te_count_timer.stop()
+            self._te_count_timer = None
+        if self._te_quit_timer is not None:
+            self._te_quit_timer.stop()
+            self._te_quit_timer = None
+        if self._te_win_pos0 is not None:
+            self.move(self._te_win_pos0)
+        self._te_activity_busy = False
+        self._te_t2_scheduled = False
+        self._te_act3_done = False
+        self._te_stage = 0
+
+    # ---------------- Te-5 被唤醒反击链 ----------------
+    def _te5_activate(self) -> None:
+        """倒数中被单击/双击: 撤回原关闭计时 -> 放大 -> 1s 渐隐渐显 -> 反击链。"""
+        if self._te5_active:
+            return
+        self._te5_active = True
+        self._te_cancel()          # 停掉普通 Te 的倒数/退出/活动
+        self._cancel_quip()
+        self._animate_grow()       # 先触发单击放大
+        self._te5_queue = list(self._te_pool("te5"))
+        # 1s 渐隐(0.5s) -> 渐显(0.5s), 结束后出第一句
+        eff = self._get_status_effect()
+        eff.setOpacity(1.0)
+        fade_out = QPropertyAnimation(eff, b"opacity", self)
+        fade_out.setDuration(500)
+        fade_out.setEasingCurve(QEasingCurve.InOutQuad)
+        fade_out.setStartValue(1.0)
+        fade_out.setEndValue(0.0)
+        fade_out.finished.connect(self._te5_fade_in)
+        self._te5_fade = fade_out
+        fade_out.start()
+
+    def _te5_fade_in(self) -> None:
+        eff = self._get_status_effect()
+        fade_in = QPropertyAnimation(eff, b"opacity", self)
+        fade_in.setDuration(500)
+        fade_in.setEasingCurve(QEasingCurve.InOutQuad)
+        fade_in.setStartValue(0.0)
+        fade_in.setEndValue(1.0)
+        fade_in.finished.connect(self._te5_step)
+        self._te5_fade = fade_in
+        fade_in.start()
+
+    def _te5_step(self) -> None:
+        if not self._te5_queue:
+            return
+        text = self._te5_queue.pop(0)
+        is_last = len(self._te5_queue) == 0
+        if is_last:
+            self._te5_template = text
+            self._render_quip(text % TE5_COUNTDOWN_SECS)
+            self._type_done_callback = self._te5_last_done
+        else:
+            self._render_quip(text)
+            self._type_done_callback = self._te5_schedule_next
+
+    def _te5_schedule_next(self) -> None:
+        """上一句动画完成后, 间隔 1.5s 出下一句(间隔不含渐变/逐字时长)。"""
+        self._te5_step_timer = QTimer(self)
+        self._te5_step_timer.setSingleShot(True)
+        self._te5_step_timer.timeout.connect(self._te5_step)
+        self._te5_step_timer.start(TE5_GAP_MS)
+
+    def _te5_last_done(self) -> None:
+        """末句逐字动画完成, 启动 3s 倒数; 倒数结束自动退出。"""
+        self._te5_count_left = TE5_COUNTDOWN_SECS
+        self._te5_refresh_count()
+        self._te5_count_timer = QTimer(self)
+        self._te5_count_timer.timeout.connect(self._te5_count_tick)
+        self._te5_count_timer.start(1000)
+
+    def _te5_refresh_count(self) -> None:
+        self.lbl_status.setText(self._te5_template % self._te5_count_left)
+
+    def _te5_count_tick(self) -> None:
+        self._te5_count_left -= 1
+        if self._te5_count_left > 0:
+            self._te5_refresh_count()
+            return
+        self._te5_count_timer.stop()
+        self._te5_count_timer = None
+        self._te_shutdown()
 
     def _build_ui(self):
         self.setWindowTitle(self.t("window_title"))
@@ -1767,13 +2611,11 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setSpacing(10)
 
-        # 顶部工具栏: 左侧帮助 + Alt 操作提示, 右侧自动签到(同一行)
+        # 顶部工具栏: 左侧 F1 使用说明提示, 右侧自动签到(同一行)
         topbar = QHBoxLayout()
-        self.btn_help = QPushButton(self.t("help_btn"))
-        topbar.addWidget(self.btn_help)
-        self.hint = QLabel(self.t("alt_hint"))
-        self.hint.setStyleSheet("color: #9aa0ab;")
-        topbar.addWidget(self.hint)
+        self.lbl_f1_hint = QLabel(self.t("f1_hint"))
+        self.lbl_f1_hint.setStyleSheet("color: #9aa0ab;")
+        topbar.addWidget(self.lbl_f1_hint)
         topbar.addStretch(1)
         self.lbl_scheme = QLabel(self.t("scheme_label"))
         self.lbl_scheme.setStyleSheet("color: #9aa0ab;")
@@ -1855,7 +2697,7 @@ class MainWindow(QMainWindow):
 
         # 快捷键: F1 总览弹窗 / F3 上一账户 / F4 下一账户 / F5 自动签到开关 / F6 开始·取消查看新帖
         self._sc_help = QShortcut(QKeySequence("F1"), self)
-        self._sc_help.activated.connect(self._show_shortcuts_help)
+        self._sc_help.activated.connect(self._show_help_dialog)
         self._sc_acc_prev = QShortcut(QKeySequence("F3"), self)
         self._sc_acc_prev.activated.connect(lambda: self._cycle_account(-1))
         self._sc_acc_next = QShortcut(QKeySequence("F4"), self)
@@ -1902,6 +2744,8 @@ class MainWindow(QMainWindow):
 
         status_row = QHBoxLayout()
         self.lbl_status = QLabel(self.t("status_ready"))
+        self.lbl_status.setMinimumHeight(30)
+        self.lbl_status.installEventFilter(self)
         status_row.addWidget(self.lbl_status)
         status_row.addStretch(1)
         self.lbl_version = QLabel(APP_VERSION)
@@ -1918,7 +2762,6 @@ class MainWindow(QMainWindow):
         self.btn_cloud.clicked.connect(self.on_cloud_fill)
         self.btn_auto.toggled.connect(self.on_toggle_auto_sign)
         self.cb_scheme.currentIndexChanged.connect(self.on_scheme_changed)
-        self.btn_help.clicked.connect(self.on_help_account)
         self.btn_manage.clicked.connect(self.on_manage_account)
         self.btn_switch.clicked.connect(self.on_switch_account)
         self.btn_acc_up.clicked.connect(lambda: self._cycle_account(-1))
@@ -2140,6 +2983,8 @@ class MainWindow(QMainWindow):
         act_hide.setEnabled(not hidden)
         act_unhide.setEnabled(hidden)
         chosen = menu.exec(pos)
+        if chosen is None:
+            return
         if chosen is act_upload:
             self._upload_avatar(row)
         elif chosen is act_refresh:
@@ -2180,6 +3025,8 @@ class MainWindow(QMainWindow):
         if main.load_custom_desc(row.name):
             act_reset = menu.addAction(self.t("desc_reset"))
         chosen = menu.exec(pos)
+        if chosen is None:
+            return
         if chosen is act_refresh:
             self._refresh_desc(row)
         elif chosen is act_reset:
@@ -2664,34 +3511,52 @@ class MainWindow(QMainWindow):
             parent.close()
             QApplication.quit()
 
-    def on_help_account(self):
-        """弹出切换账户操作指引。"""
-        text = self.t("help_body", main.MAX_ACCOUNTS)
-        box = QMessageBox(self)
-        box.setWindowTitle(self.t("help_title"))
-        box.setText(text)
-        box.setIcon(QMessageBox.Information)
-        box.addButton(self.t("help_ok"), QMessageBox.AcceptRole)
-        btns = box.findChild(QDialogButtonBox)
-        if btns is not None and btns.layout() is not None:
-            btns.layout().setAlignment(Qt.AlignCenter)
-        box.exec()
+    def _show_help_dialog(self):
+        """F1 / 帮助按钮主弹窗: 显示账户操作指引; 快捷键由独立子弹窗列出。"""
+        dlg = QDialog(self)
+        dlg.setWindowTitle(self.t("help_title"))
+        dlg.setModal(True)
+        dlg.resize(560, 520)
+        lay = QVBoxLayout(dlg)
 
-    def _show_shortcuts_help(self):
-        """F1: 弹出全部快捷键总览; 弹窗打开期间再按 F1 即关闭弹窗。"""
-        box = QMessageBox(self)
-        box.setWindowTitle(self.t("sc_help_title"))
-        box.setText(self.t("sc_help_body"))
-        box.setIcon(QMessageBox.Information)
-        box.addButton(self.t("help_ok"), QMessageBox.AcceptRole)
-        btns = box.findChild(QDialogButtonBox)
-        if btns is not None and btns.layout() is not None:
-            btns.layout().setAlignment(Qt.AlignCenter)
-        # 弹窗局部 F1: 关闭弹窗, 不回落到主窗口快捷键
-        sc = QShortcut(QKeySequence("F1"), box)
+        body = QTextBrowser(dlg)
+        body.setReadOnly(True)
+        body.setPlainText(self.t("help_body", main.MAX_ACCOUNTS))
+        lay.addWidget(body, 1)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        btn_sc = QPushButton(self.t("sc_help_title"))
+        btn_ok = QPushButton(self.t("help_ok"))
+        row.addWidget(btn_sc)
+        row.addWidget(btn_ok)
+        lay.addLayout(row)
+
+        btn_sc.clicked.connect(lambda: self._show_shortcuts_popup(dlg))
+        btn_ok.clicked.connect(dlg.accept)
+
+        # 弹窗局部 F1: 关闭主弹窗, 不回落到主窗口快捷键
+        sc = QShortcut(QKeySequence("F1"), dlg)
         sc.setContext(Qt.ApplicationShortcut)
-        sc.activated.connect(box.close)
-        box.exec()
+        sc.activated.connect(dlg.close)
+        dlg.exec()
+
+    def _show_shortcuts_popup(self, parent):
+        """快捷键子弹窗: 叠在帮助主弹窗上, 独立列出全部快捷键。"""
+        dlg = QDialog(parent)
+        dlg.setWindowTitle(self.t("sc_help_title"))
+        dlg.setModal(True)
+        lay = QVBoxLayout(dlg)
+        text = QLabel(self.t("sc_help_body"), dlg)
+        text.setWordWrap(True)
+        lay.addWidget(text)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        btn_ok = QPushButton(self.t("help_ok"))
+        row.addWidget(btn_ok)
+        lay.addLayout(row)
+        btn_ok.clicked.connect(dlg.accept)
+        dlg.exec()
 
     def _toggle_auto_sign_by_key(self):
         """F5: 翻转自动签到开关; 复用按钮 toggled 信号走统一切换逻辑。"""
@@ -2776,6 +3641,7 @@ class MainWindow(QMainWindow):
         self.sess = None
         self.tbs = None
         self.cache = main.load_cache()
+        self._forums_loaded = False  # 离线快照填充前先置未就绪, 待联网刷新完成再置 True
         self._hidden = set(main.load_hidden().keys())
         self._show_hidden = False
         self._has_success = False
@@ -3166,17 +4032,19 @@ class MainWindow(QMainWindow):
     def _on_update_finished(self):
         if not getattr(self, "_update_auto", False):
             self.btn_update.setEnabled(True)
-            self.lbl_status.setText(self.t("status_ready"))
 
     def _on_update_result(self, res):
         status = res.get("status")
         auto = getattr(self, "_update_auto", False)
         if status == "latest":
+            self._set_status_tail(self.t("status_ready"), "update_latest")
             if not auto:
                 self._show_update_latest(res.get("version", APP_VERSION))
         elif status == "new":
+            self._set_status_tail(self.t("status_ready"), "update_new")
             self._show_update_new(res.get("version", ""), res.get("url", ""))
         else:
+            self._set_status_tail(self.t("status_ready"), "idle")
             if not auto:
                 detail = res.get("detail", "")
                 msg = self.t("update_error", detail) if detail else self.t("update_network")
@@ -3313,13 +4181,14 @@ class MainWindow(QMainWindow):
     def _shutdown_workers(self):
         """退出前等待仍在运行的后台 Worker 收尾, 避免线程未结束即析构报警告。
 
-        支持 stop() 的 Worker 先请求停止; 再以 3 秒超时 join, 超时不再阻塞退出。
+        支持 stop()/request_stop() 的 Worker 先请求停止; 再以 3 秒超时 join, 超时不再阻塞退出。
         """
         workers = (self.sign_worker, self.fetch_worker, self.update_worker,
-                   self.update_dl_worker, self.cloud_worker, self.thread_worker)
+                   self.update_dl_worker, self.cloud_worker, self.thread_worker,
+                   self.review_worker)
         for w in workers:
             if w and w.isRunning():
-                stop = getattr(w, "stop", None)
+                stop = getattr(w, "stop", None) or getattr(w, "request_stop", None)
                 if callable(stop):
                     try:
                         stop()
@@ -3390,9 +4259,10 @@ class MainWindow(QMainWindow):
         self._apply_refresh_style(False)
 
     def _on_fetch_cancelled(self):
-        """后台已取消: 恢复按钮, 提示已取消, 不刷新列表。"""
+        """后台已取消: 恢复按钮, 提示已取消, 不刷新列表; 待机句收尾。"""
         self._reset_refresh_button()
-        self.lbl_status.setText(self.t("fetch_cancelled"))
+        self._forums_loaded = False
+        self._set_status_tail(self.t("fetch_cancelled"), "idle")
         self._append_log(self.t("fetch_cancelled"), "warn")
 
     def _on_forums(self, payload):
@@ -3403,6 +4273,7 @@ class MainWindow(QMainWindow):
             return
         forums = payload.get("forums", [])
         self._forums = forums
+        self._forums_loaded = True
         missing_info = payload.get("missing_info", [])
         # 仅刷新元信息展示; 不算帖数差额、不打新帖日志(新帖运算由「查看新帖子」独立链路完成)
         self._populate(forums)
@@ -3410,6 +4281,20 @@ class MainWindow(QMainWindow):
         self._append_log(self.t("log_fetched2", len(forums)), count_color="#ffb74d")
         if missing_info:
             self._append_log(self.t("log_missing_info", self.t("join_sep").join(missing_info)), "warn")
+        self._maybe_startup_review()
+
+    def _maybe_startup_review(self):
+        """启动清单就绪后: 本地全签完则联网复核其他账户(D 链路); 否则待命(A 打趣语)。仅触发一次。"""
+        if self._startup_review_done:
+            return
+        self._startup_review_done = True
+        if main.get_auto_sign():
+            return  # 自动签到开启, 交自动流程处理
+        accounts, current, _ = main.load_accounts()
+        if not main.account_cache_today(current) or self._next_pending_account() is not None:
+            self._set_status_tail(self.t("status_ready"), "idle")
+            return
+        self._start_cross_account_review("", startup=True)
 
     def _set_thread_btn_busy(self, busy: bool):
         """新帖运算进行中按钮切「取消操作」, 结束/取消/失败后恢复原名。"""
@@ -3457,15 +4342,16 @@ class MainWindow(QMainWindow):
         self.thread_worker.cancelled.connect(self._on_thread_counts_cancelled)
         self._set_thread_btn_busy(True)
         self._append_log(SEP_LINE, "white")
-        self._append_log(self.t("thread_fetching_one" if target_name else "thread_fetching"),
-                         "white")
+        self._append_log(
+            self.t("thread_fetching_one", target_name) if target_name else self.t("thread_fetching"),
+            "white")
         self.thread_worker.start()
 
     def _on_thread_counts_cancelled(self):
-        """新帖获取已取消: 提示并放弃本次差额刷新; 恢复按钮原名。"""
+        """新帖获取已取消: 提示并放弃本次差额刷新; 恢复按钮原名; 待机句收尾。"""
         self._set_thread_btn_busy(False)
         self._thread_target = None
-        self.lbl_status.setText(self.t("threads_cancelled"))
+        self._set_status_tail(self.t("threads_cancelled"), "idle")
         self._append_log(self.t("threads_cancelled"), "warn")
 
     def _on_thread_counts_failed(self, msg):
@@ -3506,9 +4392,12 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("thread_none"), "green")
         self._set_thread_btn_busy(False)
         self._thread_target = None
+        # 单吧/全量新帖运算均按结果出反应句: 有新帖 / 无新帖各两条
+        self._set_status_tail("", "has_new" if new_threads else "no_new")
 
     def _on_fetch_failed(self, msg):
         self._reset_refresh_button()
+        self._forums_loaded = False
         self.lbl_status.setText(self.t("fetch_failed_status"))
         self._append_log(self.t("log_fetch_failed", msg), "error")
         self._show_message(self.t("tip"), msg, QMessageBox.Warning)
@@ -3547,12 +4436,21 @@ class MainWindow(QMainWindow):
             self._append_log(self.t("log_auto_off"))
 
     def _maybe_auto_sign(self):
-        """启动后按开关自动触发一次签到; 列表仍在刷新则稍后重试。"""
+        """启动后按开关自动触发一次签到; 列表仍在刷新或未联网就绪则稍后重试。"""
         if not main.get_auto_sign():
             return
         if self.sign_worker and self.sign_worker.isRunning():
             return
         if self.fetch_worker and self.fetch_worker.isRunning():
+            QTimer.singleShot(1500, self._maybe_auto_sign)
+            return
+        if not self._forums_loaded:
+            # 清单尚未联网就绪(仍是离线快照/上次刷新失败或被取消): 先重新拉取,
+            # 就绪后再续签, 避免用陈旧清单判重而漏掉新关注的吧。
+            if not self._forums:
+                QTimer.singleShot(1500, self._maybe_auto_sign)
+                return
+            self.on_refresh()
             QTimer.singleShot(1500, self._maybe_auto_sign)
             return
         if self.lw.count() == 0:
@@ -3682,11 +4580,62 @@ class MainWindow(QMainWindow):
         timer.stop()
 
     def _auto_route_after_sign(self, summary):
-        """自动签到结束后分流: 还有未签账户则 3 秒切换续签, 否则弹 6 秒结束框。"""
+        """自动签到结束后分流: 还有未签账户则 3 秒切换续签; 本地判全签完则联网复核其他账户是否有新增关注吧。"""
         nxt = self._next_pending_account()
         if nxt is not None:
             self._show_auto_switch_box(nxt)
         else:
+            self._start_cross_account_review(summary)
+
+    def _start_cross_account_review(self, summary, startup=False):
+        """本地判当日全部签完后, 后台联网复核其他账户是否有新增(未签)关注吧。
+
+        startup=True 为启动后 D 链路: 不弹自动结束框, 仅按复核结果回填状态栏打趣语。
+        """
+        if self.review_worker and self.review_worker.isRunning():
+            return
+        self._review_startup = startup
+        accounts, current, _ = main.load_accounts()
+        others = [a for a in accounts if a.get("id") and a.get("id") != current]
+        if not others:
+            if not startup:
+                self._show_auto_finish_box(summary)
+            return
+        self.lbl_status.setText(self.t("review_running"))
+        self._append_log(self.t("review_running"))
+        self.review_worker = CrossAccountReviewWorker(
+            accounts, current, self._auto_attempted, lang=self.lang, parent=self)
+        self.review_worker.pending_found.connect(
+            lambda pending: self._on_review_pending(pending, summary))
+        self.review_worker.failed.connect(
+            lambda msg: self._on_review_failed(msg, summary))
+        self.review_worker.start()
+
+    def _on_review_pending(self, pending, summary):
+        """复核结果: 有待签账户弹确认框, 确认切换续签, 退出留在程序; 无待签回退结束框。"""
+        if not pending:
+            self._set_status_tail(self.t("review_none"), "review_none")
+            if not self._review_startup:
+                self._show_auto_finish_box(summary)
+            return
+        self._set_status_tail(self.t("review_found", len(pending)), "review_found")
+        self._append_log(self.t("review_found", len(pending)), "green")
+        box = QMessageBox(self)
+        box.setWindowTitle(self.t("cross_review_title"))
+        box.setIcon(QMessageBox.Question)
+        box.setText(self.t("cross_review_text"))
+        btn_yes = box.addButton(self.t("confirm"), QMessageBox.AcceptRole)
+        # 「退出」拒绝角色: 仅关闭弹窗留在程序, 不退出
+        box.addButton(self.t("sign_quit"), QMessageBox.RejectRole)
+        box.setDefaultButton(btn_yes)
+        box.exec()
+        if box.clickedButton() is btn_yes:
+            self._auto_switch_and_sign(pending[0]["id"])
+
+    def _on_review_failed(self, msg, summary):
+        self._append_log(msg, "error")
+        self._set_status_tail(self.t("status_ready"), "idle")
+        if not self._review_startup:
             self._show_auto_finish_box(summary)
 
     # ---------- 开始签到 ----------
@@ -3699,6 +4648,17 @@ class MainWindow(QMainWindow):
             return
         # 重入窗口拦截: 已派发但 worker 尚未 start / 校验进行中, 不再重复进入
         if self._sign_busy:
+            return
+        # 清单新鲜度校验: 联网刷新进行中, 或清单尚未取得当前账户联网结果时,
+        # 不用离线快照/上一账户残留清单判重, 避免漏掉新关注的吧而误报「均已签到」。
+        if self.fetch_worker and self.fetch_worker.isRunning():
+            self.lbl_status.setText(self.t("busy_sign_or_fetch"))
+            self._append_log(self.t("busy_sign_or_fetch"), "warn")
+            return
+        if not self._forums_loaded:
+            self.on_refresh()
+            self.lbl_status.setText(self.t("fetching_list"))
+            self._append_log(self.t("log_refresh_start"))
             return
 
         # 自动流程判定: 本次由自动触发, 或当前自动签到开关开启, 都按自动轮签流程走,
@@ -3814,7 +4774,7 @@ class MainWindow(QMainWindow):
         main.mark_done_batch(self.cache, done_names)
         self._refresh_done_hints()
         stopped = bool(stats.get("stopped", False))
-        self.lbl_status.setText(self.t("status_sign_done"))
+        self._set_status_tail(self.t("status_sign_done"), "signed")
         summary = self.t("log_summary", stats["success"], stats["signed"], stats["failed"])
         self._append_log(SEP_LINE, "white")
         # 汇总数字: 成功白, 已签到绿, 失败红
@@ -3866,6 +4826,7 @@ class MainWindow(QMainWindow):
 def run():
     app = QApplication(sys.argv)
     win = MainWindow()
+    app.installEventFilter(win)
     # 退出前先等待后台 Worker 收尾, 再做退出删盘兜底
     app.aboutToQuit.connect(win._shutdown_workers)
     app.aboutToQuit.connect(main.purge_pending_cache)
